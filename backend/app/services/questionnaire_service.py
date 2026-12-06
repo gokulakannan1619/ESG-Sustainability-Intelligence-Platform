@@ -1,0 +1,370 @@
+from __future__ import annotations
+
+import io
+from typing import Any
+
+import pandas as pd
+from werkzeug.datastructures import FileStorage
+
+from app.exceptions.handlers import AppError, NotFoundError
+from app.extensions import db
+from app.models.documents import Document, Evidence
+from app.models.esg_governance import Approval, AuditLog, Conflict
+from app.models.identity import Company
+from app.models.questionnaires import Answer, Question, Questionnaire
+from app.services.document_service import search_evidence_records
+
+QUESTION_TEXT_HINTS = ("question", "disclosure", "prompt", "requirement", "inquiry", "text", "item")
+CODE_HINTS = ("code", "id", "ref", "number", "no")
+CATEGORY_HINTS = ("category", "pillar", "esg", "domain", "topic")
+
+
+def _detect_column(columns: list[str], hints: tuple[str, ...]) -> str | None:
+    lowered = {col: str(col).strip().lower() for col in columns}
+    for hint in hints:
+        for orig, low in lowered.items():
+            if hint == low or hint in low:
+                return orig
+    return None
+
+
+def classify_esg_category(text: str, raw_category: str | None = None) -> str:
+    if raw_category:
+        low = raw_category.strip().lower()
+        if "env" in low or "climate" in low or "ghg" in low or "water" in low or "energy" in low:
+            return "Environmental"
+        if "soc" in low or "emp" in low or "safety" in low or "human" in low or "train" in low:
+            return "Social"
+        if "gov" in low or "board" in low or "ethic" in low or "corrupt" in low or "risk" in low:
+            return "Governance"
+
+    t = text.lower()
+    if any(
+        k in t
+        for k in (
+            "scope 1",
+            "scope 2",
+            "scope 3",
+            "emission",
+            "energy",
+            "water",
+            "waste",
+            "ghg",
+            "carbon",
+        )
+    ):
+        return "Environmental"
+    if any(
+        k in t
+        for k in ("employee", "gender", "training", "safety", "ltifr", "turnover", "human rights")
+    ):
+        return "Social"
+    if any(
+        k in t
+        for k in ("board", "anti-corruption", "ethics", "whistleblower", "data protection", "risk")
+    ):
+        return "Governance"
+    return "Environmental"
+
+
+def serialize_questionnaire(qn: Questionnaire) -> dict[str, Any]:
+    answered = (
+        db.session.query(Answer)
+        .join(Question, Answer.question_id == Question.id)
+        .filter(
+            Question.questionnaire_id == qn.id,
+            Answer.status.notin_(["Not Started", "Not Found"]),
+        )
+        .count()
+    )
+    return {
+        "id": qn.id,
+        "company_id": qn.company_id,
+        "title": qn.title,
+        "reporting_year": qn.reporting_year,
+        "source_filename": qn.source_filename,
+        "total_questions": qn.total_questions,
+        "answered_questions": answered,
+        "status": qn.status,
+        "created_at": qn.created_at.isoformat(),
+    }
+
+
+def list_questionnaires(company_id: str | None = None) -> list[dict[str, Any]]:
+    query = db.session.query(Questionnaire)
+    if company_id:
+        query = query.filter_by(company_id=company_id)
+    rows = query.order_by(Questionnaire.created_at.desc()).all()
+    return [serialize_questionnaire(q) for q in rows]
+
+
+def create_questionnaire(company_id: str, title: str, reporting_year: int) -> dict[str, Any]:
+    if not db.session.get(Company, company_id):
+        raise NotFoundError(f"Company {company_id} not found")
+    qn = Questionnaire(
+        company_id=company_id,
+        title=title.strip(),
+        reporting_year=reporting_year,
+        status="draft",
+        total_questions=0,
+    )
+    db.session.add(qn)
+    db.session.commit()
+    return serialize_questionnaire(qn)
+
+
+def import_questionnaire_file(
+    file: FileStorage, company_id: str, reporting_year: int, title: str | None = None
+) -> dict[str, Any]:
+    """Import CSV/Excel questionnaire using semantic column detection (no fixed column names)."""
+    if not db.session.get(Company, company_id):
+        raise NotFoundError(f"Company {company_id} not found")
+    if not file.filename:
+        raise AppError("Missing filename", status_code=400)
+
+    raw = file.read()
+    ext = file.filename.rsplit(".", 1)[-1].lower() if "." in file.filename else ""
+    if ext == "csv":
+        df = pd.read_csv(io.BytesIO(raw))
+    elif ext in ("xlsx", "xls"):
+        df = pd.read_excel(io.BytesIO(raw))
+    else:
+        raise AppError("Questionnaire import supports .csv, .xlsx, or .xls", status_code=400)
+
+    if df.empty:
+        raise AppError("Imported questionnaire file contains no rows", status_code=400)
+
+    cols = [str(c) for c in df.columns]
+    q_col = _detect_column(cols, QUESTION_TEXT_HINTS)
+    if not q_col:
+        # Fallback to widest string column
+        q_col = max(cols, key=lambda c: df[c].astype(str).str.len().mean())
+
+    code_col = _detect_column(cols, CODE_HINTS)
+    cat_col = _detect_column(cols, CATEGORY_HINTS)
+
+    qn = Questionnaire(
+        company_id=company_id,
+        title=title or file.filename.rsplit(".", 1)[0],
+        reporting_year=reporting_year,
+        source_filename=file.filename,
+        status="imported",
+        total_questions=0,
+    )
+    db.session.add(qn)
+    db.session.flush()
+
+    count = 0
+    for idx, row in df.iterrows():
+        q_text = str(row.get(q_col, "")).strip()
+        if not q_text or q_text.lower() == "nan":
+            continue
+        code_val = (
+            str(row.get(code_col, "")).strip()
+            if code_col and str(row.get(code_col, "")).strip().lower() != "nan"
+            else f"Q-{idx + 1:04d}"
+        )
+        raw_cat = str(row.get(cat_col, "")).strip() if cat_col else None
+        category = classify_esg_category(q_text, raw_cat)
+
+        question = Question(
+            questionnaire_id=qn.id,
+            question_code=code_val[:64],
+            question_text=q_text,
+            category=category,
+        )
+        db.session.add(question)
+        db.session.flush()
+
+        db.session.add(
+            Answer(
+                question_id=question.id,
+                answer_text="",
+                status="Not Started",
+                reporting_period=f"FY {reporting_year}",
+            )
+        )
+        count += 1
+
+    qn.total_questions = count
+    db.session.commit()
+    return serialize_questionnaire(qn)
+
+
+def list_questions(questionnaire_id: str, page: int = 1, page_size: int = 25) -> dict[str, Any]:
+    qn = db.session.get(Questionnaire, questionnaire_id)
+    if not qn:
+        raise NotFoundError(f"Questionnaire {questionnaire_id} not found")
+
+    query = db.session.query(Question).filter_by(questionnaire_id=questionnaire_id)
+    total = query.count()
+    questions = (
+        query.order_by(Question.question_code.asc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+        .all()
+    )
+
+    doc_names = {d.id: d.filename for d in db.session.query(Document).all()}
+    items: list[dict[str, Any]] = []
+    for q in questions:
+        ans = db.session.query(Answer).filter_by(question_id=q.id).first()
+        ev_records: list[dict[str, Any]] = []
+        if ans and ans.evidence_ids_json:
+            evs = db.session.query(Evidence).filter(Evidence.id.in_(ans.evidence_ids_json)).all()
+            ev_records = [
+                {
+                    "id": ev.id,
+                    "document_id": ev.document_id or "",
+                    "document_name": doc_names.get(ev.document_id or "", "Source"),
+                    "source_type": ev.source_type,
+                    "excerpt": ev.excerpt,
+                    "page_number": ev.page_number,
+                    "paragraph_ref": ev.paragraph_ref,
+                    "excel_sheet": ev.excel_sheet,
+                    "cell_ref": ev.cell_ref,
+                    "source_url": ev.source_url,
+                    "reporting_year": ev.reporting_year,
+                    "facility_name": None,
+                    "is_primary": ev.is_primary,
+                    "duplicate_of_id": ev.duplicate_of_id,
+                    "relevance_score": None,
+                }
+                for ev in evs
+            ]
+
+        items.append(
+            {
+                "id": ans.id if ans else q.id,
+                "questionnaire_id": qn.id,
+                "question_code": q.question_code,
+                "question_text": q.question_text,
+                "category": q.category,
+                "mapped_metric": q.mapped_metric,
+                "answer_text": ans.answer_text if ans else "",
+                "status": ans.status if ans else "Not Started",
+                "reporting_period": ans.reporting_period if ans else f"FY {qn.reporting_year}",
+                "confidence": ans.confidence if ans else None,
+                "verification_status": ans.verification_status if ans else "Pending",
+                "reviewer_status": ans.reviewer_status if ans else "Pending",
+                "rejection_reason": ans.rejection_reason if ans else None,
+                "evidence": ev_records,
+                "calculation_id": ans.calculation_id if ans else None,
+                "has_conflict": ans.has_conflict if ans else False,
+            }
+        )
+
+    return {"items": items, "total": total, "page": page, "page_size": page_size}
+
+
+def auto_fill_questionnaire(questionnaire_id: str) -> dict[str, Any]:
+    """Ground every question in Hybrid RAG evidence without inventing missing citations."""
+    qn = db.session.get(Questionnaire, questionnaire_id)
+    if not qn:
+        raise NotFoundError(f"Questionnaire {questionnaire_id} not found")
+
+    open_conflicts = {
+        c.metric_name.lower()
+        for c in db.session.query(Conflict).filter_by(company_id=qn.company_id, status="Open").all()
+    }
+
+    questions = db.session.query(Question).filter_by(questionnaire_id=questionnaire_id).all()
+    filled = 0
+    not_found = 0
+
+    for q in questions:
+        ans = db.session.query(Answer).filter_by(question_id=q.id).first()
+        if not ans:
+            ans = Answer(question_id=q.id, reporting_period=f"FY {qn.reporting_year}")
+            db.session.add(ans)
+
+        matches = search_evidence_records(
+            query_text=q.question_text,
+            company_id=qn.company_id,
+            year=qn.reporting_year,
+        )
+        primary_matches = [m for m in matches if m.get("is_primary", True)]
+        if not primary_matches:
+            ans.answer_text = ""
+            ans.status = "Not Found"
+            ans.evidence_ids_json = []
+            ans.confidence = 0.0
+            ans.verification_status = "Missing Evidence"
+            not_found += 1
+            continue
+
+        top = primary_matches[:3]
+        citations = [
+            f"[{m['document_name']} · Page {m['page_number'] or m.get('excel_sheet') or 'N/A'}]"
+            for m in top
+        ]
+        summary_lines = [m["excerpt"][:280].strip() for m in top]
+        ans.answer_text = " ".join(summary_lines) + "\n\nSources: " + "; ".join(citations)
+        ans.evidence_ids_json = [m["id"] for m in top]
+        ans.source_refs_json = [
+            {"document_id": m["document_id"], "citation": c}
+            for m, c in zip(top, citations, strict=False)
+        ]
+        ans.confidence = top[0].get("relevance_score")
+        has_conflict = any(m_name in q.question_text.lower() for m_name in open_conflicts)
+        ans.has_conflict = has_conflict
+        ans.status = "Conflict Detected" if has_conflict else "Pending Review"
+        ans.verification_status = "Conflict" if has_conflict else "Pending Review"
+        filled += 1
+
+    qn.status = "auto_filled"
+    db.session.commit()
+    return {"questionnaire_id": qn.id, "filled": filled, "not_found": not_found}
+
+
+def review_answer(
+    answer_id: str,
+    decision: str,
+    reviewer_id: str | None = None,
+    reason: str | None = None,
+    updated_text: str | None = None,
+) -> dict[str, Any]:
+    ans = db.session.get(Answer, answer_id)
+    if not ans:
+        raise NotFoundError(f"Answer {answer_id} not found")
+
+    if decision == "reject" and not (reason and reason.strip()):
+        raise AppError("Rejection reason is mandatory", status_code=400)
+
+    if updated_text is not None:
+        ans.answer_text = updated_text
+    if decision == "approve":
+        ans.status = "Approved"
+        ans.reviewer_status = "Approved"
+        ans.verification_status = "Verified"
+        ans.rejection_reason = None
+    elif decision == "reject":
+        ans.status = "Rejected"
+        ans.reviewer_status = "Rejected"
+        ans.rejection_reason = reason.strip() if reason else None
+
+    if decision in ("approve", "reject"):
+        db.session.add(
+            Approval(
+                answer_id=ans.id,
+                reviewer_id=reviewer_id,
+                decision=decision.title(),
+                reason=reason,
+            )
+        )
+        q = db.session.get(Question, ans.question_id)
+        qn = db.session.get(Questionnaire, q.questionnaire_id) if q else None
+        if qn and q:
+            db.session.add(
+                AuditLog(
+                    company_id=qn.company_id,
+                    question_id=q.id,
+                    agent_task="HumanReview",
+                    verification_status=ans.verification_status,
+                    approval_status=ans.reviewer_status,
+                    final_answer_summary=ans.answer_text[:400],
+                )
+            )
+
+    db.session.commit()
+    return {"id": ans.id, "status": ans.status, "reviewer_status": ans.reviewer_status}

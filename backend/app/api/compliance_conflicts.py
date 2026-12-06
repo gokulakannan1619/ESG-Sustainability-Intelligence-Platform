@@ -1,0 +1,40 @@
+from __future__ import annotations
+
+from flask import Blueprint, jsonify, request
+
+from app.compliance.compliance_engine import evaluate_company_compliance
+from app.exceptions.handlers import AppError
+from app.services.auth_service import check_company_access, require_auth
+from app.services.conflict_service import list_conflicts, resolve_conflict
+
+compliance_conflicts_bp = Blueprint("compliance_conflicts", __name__, url_prefix="/api/v1")
+
+
+@compliance_conflicts_bp.get("/compliance")
+@require_auth()
+def get_compliance():
+    company_id = request.args.get("company_id", "").strip()
+    if not company_id:
+        raise AppError("company_id is required", status_code=400)
+    check_company_access(company_id)
+    framework = request.args.get("framework")
+    year = int(request.args.get("year", "2025"))
+    return jsonify(evaluate_company_compliance(company_id, year, framework)), 200
+
+
+@compliance_conflicts_bp.get("/conflicts")
+@require_auth()
+def get_conflicts():
+    company_id = request.args.get("company_id")
+    if company_id:
+        check_company_access(company_id)
+    return jsonify(list_conflicts(company_id)), 200
+
+
+@compliance_conflicts_bp.post("/conflicts/<conflict_id>/resolve")
+@require_auth(("Administrator", "Reviewer", "Sustainability Manager"))
+def post_resolve_conflict(conflict_id: str):
+    body = request.get_json(silent=True) or {}
+    action = str(body.get("action", "Investigate"))
+    explanation = str(body.get("explanation", ""))
+    return jsonify(resolve_conflict(conflict_id, action, explanation)), 200
