@@ -10,11 +10,21 @@ from app.exceptions.handlers import AppError, NotFoundError
 from app.extensions import db
 from app.models.documents import Document, Evidence
 from app.models.esg_governance import Approval, AuditLog, Conflict
-from app.models.identity import Company
+from app.models.identity import Company, User
 from app.models.questionnaires import Answer, Question, Questionnaire
 from app.services.document_service import search_evidence_records
 
-QUESTION_TEXT_HINTS = ("question", "disclosure", "prompt", "requirement", "inquiry", "text", "item")
+QUESTION_TEXT_HINTS = (
+    "question_text",
+    "question text",
+    "question",
+    "disclosure",
+    "prompt",
+    "requirement",
+    "inquiry",
+    "text",
+    "item",
+)
 CODE_HINTS = ("code", "id", "ref", "number", "no")
 CATEGORY_HINTS = ("category", "pillar", "esg", "domain", "topic")
 
@@ -23,7 +33,11 @@ def _detect_column(columns: list[str], hints: tuple[str, ...]) -> str | None:
     lowered = {col: str(col).strip().lower() for col in columns}
     for hint in hints:
         for orig, low in lowered.items():
-            if hint == low or hint in low:
+            if hint == low:
+                return orig
+    for hint in hints:
+        for orig, low in lowered.items():
+            if hint in low:
                 return orig
     return None
 
@@ -290,6 +304,7 @@ def auto_fill_questionnaire(questionnaire_id: str) -> dict[str, Any]:
             ans.evidence_ids_json = []
             ans.confidence = 0.0
             ans.verification_status = "Missing Evidence"
+            _record_answer_audit(qn, q, ans, "QuestionnaireAutoFill")
             not_found += 1
             continue
 
@@ -310,11 +325,69 @@ def auto_fill_questionnaire(questionnaire_id: str) -> dict[str, Any]:
         ans.has_conflict = has_conflict
         ans.status = "Conflict Detected" if has_conflict else "Pending Review"
         ans.verification_status = "Conflict" if has_conflict else "Pending Review"
+        _record_answer_audit(qn, q, ans, "QuestionnaireAutoFill")
         filled += 1
 
     qn.status = "auto_filled"
     db.session.commit()
     return {"questionnaire_id": qn.id, "filled": filled, "not_found": not_found}
+
+
+def _record_answer_audit(
+    questionnaire: Questionnaire,
+    question: Question,
+    answer: Answer,
+    agent_task: str,
+    reviewer_name: str | None = None,
+) -> None:
+    evidence_ids = answer.evidence_ids_json or []
+    evidence_rows = (
+        db.session.query(Evidence)
+        .filter(Evidence.company_id == questionnaire.company_id, Evidence.id.in_(evidence_ids))
+        .all()
+        if evidence_ids
+        else []
+    )
+    evidence_by_id = {evidence.id: evidence for evidence in evidence_rows}
+    ordered_evidence = [evidence_by_id[eid] for eid in evidence_ids if eid in evidence_by_id]
+    document_ids = {evidence.document_id for evidence in ordered_evidence if evidence.document_id}
+    documents = (
+        db.session.query(Document).filter(Document.id.in_(document_ids)).all()
+        if document_ids
+        else []
+    )
+    document_names = {document.id: document.filename for document in documents}
+    sources = list(
+        dict.fromkeys(
+            document_names[evidence.document_id]
+            for evidence in ordered_evidence
+            if evidence.document_id in document_names
+        )
+    )
+    references = []
+    for evidence in ordered_evidence:
+        anchor = (
+            f"Page {evidence.page_number}"
+            if evidence.page_number
+            else evidence.paragraph_ref or evidence.cell_ref or evidence.excel_sheet or "Source"
+        )
+        references.append(f"{evidence.id} · {anchor}")
+
+    db.session.add(
+        AuditLog(
+            company_id=questionnaire.company_id,
+            question_id=question.id,
+            agent_task=agent_task,
+            source_document=", ".join(sources)[:255] or None,
+            evidence_ref="; ".join(references)[:255] or None,
+            extracted_metric=question.mapped_metric,
+            calculation_ref=answer.calculation_id,
+            verification_status=answer.verification_status,
+            approval_status=answer.reviewer_status,
+            reviewer_name=reviewer_name,
+            final_answer_summary=answer.answer_text[:400],
+        )
+    )
 
 
 def review_answer(
@@ -327,6 +400,8 @@ def review_answer(
     ans = db.session.get(Answer, answer_id)
     if not ans:
         raise NotFoundError(f"Answer {answer_id} not found")
+    if decision not in ("approve", "reject", "edit"):
+        raise AppError(f"Unknown answer review decision: {decision}", status_code=400)
 
     if decision == "reject" and not (reason and reason.strip()):
         raise AppError("Rejection reason is mandatory", status_code=400)
@@ -343,7 +418,10 @@ def review_answer(
         ans.reviewer_status = "Rejected"
         ans.rejection_reason = reason.strip() if reason else None
 
-    if decision in ("approve", "reject"):
+    if decision in ("approve", "reject", "edit"):
+        q = db.session.get(Question, ans.question_id)
+        qn = db.session.get(Questionnaire, q.questionnaire_id) if q else None
+        reviewer = db.session.get(User, reviewer_id) if reviewer_id else None
         db.session.add(
             Approval(
                 answer_id=ans.id,
@@ -352,18 +430,13 @@ def review_answer(
                 reason=reason,
             )
         )
-        q = db.session.get(Question, ans.question_id)
-        qn = db.session.get(Questionnaire, q.questionnaire_id) if q else None
         if qn and q:
-            db.session.add(
-                AuditLog(
-                    company_id=qn.company_id,
-                    question_id=q.id,
-                    agent_task="HumanReview",
-                    verification_status=ans.verification_status,
-                    approval_status=ans.reviewer_status,
-                    final_answer_summary=ans.answer_text[:400],
-                )
+            _record_answer_audit(
+                qn,
+                q,
+                ans,
+                "HumanReview",
+                reviewer.full_name if reviewer else None,
             )
 
     db.session.commit()

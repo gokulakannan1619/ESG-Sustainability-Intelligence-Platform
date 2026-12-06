@@ -35,6 +35,7 @@ export function ReportsPage() {
   const { data = [], isLoading, isError, refetch } = useQuery({
     queryKey: ['reports', selectedCompanyId],
     queryFn: () => reportingAdminService.listReports(selectedCompanyId),
+    enabled: Boolean(selectedCompanyId),
     retry: false,
   });
 

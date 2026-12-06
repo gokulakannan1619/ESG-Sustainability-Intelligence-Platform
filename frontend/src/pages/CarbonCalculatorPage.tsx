@@ -14,7 +14,35 @@ import { PageHeader } from '@/components/layout';
 import { useToast } from '@/hooks/useToast';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { calculationsService } from '@/services/esgServices';
-import type { CalculationRecord } from '@/types/esg';
+import type { CalculationRecord, EmissionFactor } from '@/types/esg';
+
+const PREVIEW_UNIT_CONVERSIONS: Record<string, number> = {
+  'kwh:mwh': 0.001,
+  'mwh:kwh': 1000,
+  'gwh:mwh': 1000,
+  'l:kl': 0.001,
+  'kl:l': 1000,
+  'kg:tonne': 0.001,
+  'tonne:kg': 1000,
+  'tonnes:tonne': 1,
+};
+
+function factorMatchesScope(factor: EmissionFactor, scope: CalculationRecord['scope']) {
+  const expectedScope = scope.startsWith('Scope 2') ? 'Scope 2' : scope;
+  if (factor.scope !== expectedScope) return false;
+  if (!scope.startsWith('Scope 2')) return true;
+
+  const isMarketBased = `${factor.name} ${factor.category}`.toLowerCase().includes('market-based');
+  return scope === 'Scope 2 Market-Based' ? isMarketBased : !isMarketBased;
+}
+
+function convertForPreview(value: number, fromUnit: string, toUnit: string) {
+  const from = fromUnit.trim().toLowerCase();
+  const to = toUnit.trim().toLowerCase();
+  if (from === to) return value;
+  const multiplier = PREVIEW_UNIT_CONVERSIONS[`${from}:${to}`];
+  return multiplier === undefined ? null : value * multiplier;
+}
 
 export function CarbonCalculatorPage() {
   const { selectedCompanyId, reportingYear } = useWorkspace();
@@ -36,10 +64,26 @@ export function CarbonCalculatorPage() {
   const historyQuery = useQuery({
     queryKey: ['calculations-history', selectedCompanyId],
     queryFn: () => calculationsService.listHistory(selectedCompanyId),
+    enabled: Boolean(selectedCompanyId),
     retry: false,
   });
 
-  const selectedFactor = (factorsQuery.data ?? []).find((f) => f.id === factorId);
+  const availableFactors = useMemo(
+    () =>
+      (factorsQuery.data ?? []).filter((factor) => {
+        const startsBeforeYearEnds = factor.effective_from <= `${reportingYear}-12-31`;
+        const endsAfterYearStarts =
+          !factor.effective_to || factor.effective_to >= `${reportingYear}-01-01`;
+        return (
+          factorMatchesScope(factor, scope) && startsBeforeYearEnds && endsAfterYearStarts
+        );
+      }),
+    [factorsQuery.data, reportingYear, scope]
+  );
+  const selectedFactor = availableFactors.find((factor) => factor.id === factorId);
+  const convertedActivity = selectedFactor
+    ? convertForPreview(activityData, activityUnit, selectedFactor.activity_unit)
+    : null;
 
   const runMutation = useMutation({
     mutationFn: () =>
@@ -113,7 +157,10 @@ export function CarbonCalculatorPage() {
             <label className="block text-xs font-medium text-text-main">Scope</label>
             <select
               value={scope}
-              onChange={(e) => setScope(e.target.value as CalculationRecord['scope'])}
+              onChange={(e) => {
+                setScope(e.target.value as CalculationRecord['scope']);
+                setFactorId('');
+              }}
               className="mt-1 h-9 w-full rounded-lg border border-border bg-card px-2.5 text-sm"
             >
               <option value="Scope 1">Scope 1</option>
@@ -157,11 +204,16 @@ export function CarbonCalculatorPage() {
               className="mt-1 h-9 w-full rounded-lg border border-border bg-card px-2.5 text-sm"
             >
               <option value="">Select versioned factor...</option>
-              {(factorsQuery.data ?? []).map((f) => (
+              {availableFactors.map((f) => (
                 <option key={f.id} value={f.id}>
-                  {f.name} ({f.factor_value} {f.factor_unit})
+                  {f.name} · {f.version} ({f.factor_value} {f.factor_unit})
                 </option>
               ))}
+              {availableFactors.length === 0 ? (
+                <option value="" disabled>
+                  No configured factor for this scope and year
+                </option>
+              ) : null}
             </select>
           </div>
 
@@ -170,9 +222,11 @@ export function CarbonCalculatorPage() {
               Formula Preview:{' '}
               <strong className="text-text-main">
                 {selectedFactor
-                  ? `${activityData} × ${selectedFactor.factor_value} = ${(
-                      activityData * selectedFactor.factor_value
-                    ).toFixed(4)} tCO2e (${selectedFactor.source} ${selectedFactor.version})`
+                  ? convertedActivity === null
+                    ? `Unit conversion from ${activityUnit} to ${selectedFactor.activity_unit} is not configured`
+                    : `${activityData} ${activityUnit} → ${convertedActivity} ${selectedFactor.activity_unit} × ${selectedFactor.factor_value} = ${(
+                        convertedActivity * selectedFactor.factor_value
+                      ).toFixed(4)} tCO2e (${selectedFactor.source} ${selectedFactor.version})`
                   : 'Select an authoritative emission factor to preview'}
               </strong>
             </span>
@@ -192,7 +246,7 @@ export function CarbonCalculatorPage() {
         columns={columns}
         isLoading={historyQuery.isLoading}
         emptyTitle="No Calculation History"
-        emptyDescription="Executed deterministic Scope 1, Scope 2, Scope 3, and intensity calculations will appear here."
+        emptyDescription="Executed deterministic Scope 1, Scope 2, and Scope 3 calculations will appear here."
       />
     </div>
   );

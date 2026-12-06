@@ -7,12 +7,13 @@ from typing import Any, TypedDict
 
 from flask import Flask
 from langgraph.graph import END, START, StateGraph
+from sqlalchemy import func
 
 from app.agents import AGENT_EXECUTOR
 from app.agents.base import AgentInput
 from app.exceptions.handlers import AppError, NotFoundError
 from app.extensions import db
-from app.models.agents import WorkflowRun
+from app.models.agents import AgentLog, WorkflowRun
 from app.models.identity import Company
 
 PIPELINE_STEPS = [
@@ -40,7 +41,13 @@ class ESGWorkflowState(TypedDict, total=False):
 
 
 def _persist_checkpoint(
-    workflow_id: str, step_name: str, status: str, error_msg: str | None = None
+    workflow_id: str,
+    step_name: str,
+    status: str,
+    error_msg: str | None = None,
+    duration_ms: int | None = None,
+    tokens_used: int | None = None,
+    retry_number: int = 0,
 ) -> None:
     wf = db.session.get(WorkflowRun, workflow_id)
     if not wf:
@@ -52,13 +59,26 @@ def _persist_checkpoint(
             "step_name": step_name,
             "status": status,
             "created_at": datetime.now(UTC).isoformat(),
+            "duration_ms": duration_ms,
+            "tokens_used": tokens_used,
+            "retry_number": retry_number,
         }
     )
     wf.checkpoints_json = checkpoints
     wf.current_checkpoint = step_name
-    wf.tool_calls = wf.tool_calls + 1
     if error_msg:
         wf.error_message = error_msg
+    if retry_number:
+        wf.retry_count += retry_number
+    wf.token_usage = (
+        db.session.query(func.sum(AgentLog.tokens_used)).filter_by(workflow_id=workflow_id).scalar()
+    )
+    wf.tool_calls = (
+        db.session.query(AgentLog)
+        .filter_by(workflow_id=workflow_id)
+        .filter(AgentLog.tool_name.isnot(None))
+        .count()
+    )
     db.session.commit()
 
 
@@ -85,14 +105,29 @@ def _make_node(step_name: str):
         )
         output = AGENT_EXECUTOR.run_agent(step_name, agent_input, max_retries=1)
         if not output.success:
-            _persist_checkpoint(wf_id, step_name, "failed", error_msg=output.error)
+            _persist_checkpoint(
+                wf_id,
+                step_name,
+                "failed",
+                error_msg=output.error,
+                duration_ms=output.duration_ms,
+                tokens_used=output.tokens_used,
+                retry_number=output.retry_number,
+            )
             return {
                 **state,
                 "failed_step": step_name,
                 "error_message": output.error or "Agent execution failed",
             }
 
-        _persist_checkpoint(wf_id, step_name, "completed")
+        _persist_checkpoint(
+            wf_id,
+            step_name,
+            "completed",
+            duration_ms=output.duration_ms,
+            tokens_used=output.tokens_used,
+            retry_number=output.retry_number,
+        )
         completed.append(step_name)
         outputs = dict(state.get("step_outputs", {}))
         outputs[step_name] = output.data

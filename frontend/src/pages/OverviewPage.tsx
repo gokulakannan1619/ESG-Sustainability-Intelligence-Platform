@@ -29,19 +29,27 @@ import {
 } from '@/components/dashboard';
 import { PageHeader } from '@/components/layout';
 import { useWorkspace } from '@/hooks/useWorkspace';
+import { ApiClientError } from '@/services/apiClient';
 import { dashboardService } from '@/services/esgServices';
 
 export function OverviewPage() {
   const { selectedCompanyId, selectedCompany, reportingYear } = useWorkspace();
 
-  const { data, isLoading, isError, refetch } = useQuery({
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['dashboard-summary', selectedCompanyId, reportingYear],
     queryFn: () => dashboardService.getSummary(selectedCompanyId, reportingYear),
+    enabled: Boolean(selectedCompanyId),
     retry: false,
   });
+  const apiResponded = error instanceof ApiClientError && error.status !== undefined;
+  const authenticationRequired = error instanceof ApiClientError && error.status === 401;
+  const backendErrorMessage = authenticationRequired
+    ? 'The Flask API is reachable, but this dashboard request returned 401 Unauthorized. The frontend does not have a sign-in screen yet.'
+    : apiResponded
+      ? `The Flask API responded with HTTP ${error.status}.`
+      : undefined;
 
-  const formatPct = (val: number | null | undefined) =>
-    val != null ? `${val.toFixed(1)}%` : '—';
+  const formatPct = (val: number | null | undefined) => (val != null ? `${val.toFixed(1)}%` : '—');
 
   return (
     <div className="space-y-6">
@@ -49,12 +57,25 @@ export function OverviewPage() {
         title="01. Executive Overview Dashboard"
         description={`${selectedCompany?.name ?? 'Workspace'} · Reporting Period FY ${reportingYear}`}
         badge={{
-          label: data ? 'Live Backend Connected' : 'Awaiting Backend Connection',
+          label: data
+            ? 'Live Backend Connected'
+            : authenticationRequired
+              ? 'Sign-In Required'
+              : apiResponded
+                ? 'Backend Error'
+                : 'Awaiting Backend Connection',
           tone: data ? 'success' : 'warning',
         }}
       />
 
-      {isError ? <BackendNotice onRetry={() => void refetch()} /> : null}
+      {isError ? (
+        <BackendNotice
+          message={backendErrorMessage}
+          backendConnected={apiResponded}
+          signInHref={authenticationRequired ? '/login' : undefined}
+          onRetry={authenticationRequired ? undefined : () => void refetch()}
+        />
+      ) : null}
 
       {isLoading ? (
         <LoadingSkeleton rows={4} />

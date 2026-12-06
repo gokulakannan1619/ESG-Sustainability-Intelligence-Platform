@@ -23,9 +23,17 @@ class AppSettings:
 
     secret_key: str = os.getenv("SECRET_KEY", "local-dev-secret-key-change-in-env-32chars")
     jwt_secret_key: str = os.getenv("JWT_SECRET_KEY", "local-jwt-secret-key-change-in-env-32chars")
-    jwt_access_expires_minutes: int = int(os.getenv("JWT_ACCESS_TOKEN_EXPIRES_MINUTES", "60"))
+    jwt_access_expires_minutes: int = int(os.getenv("JWT_ACCESS_TOKEN_EXPIRES_MINUTES", "15"))
+    jwt_refresh_expires_days: int = int(os.getenv("JWT_REFRESH_TOKEN_EXPIRES_DAYS", "7"))
 
     cors_origins: str = os.getenv("CORS_ORIGINS", "http://localhost:5173")
+    cookie_secure: bool = os.getenv("COOKIE_SECURE", "0") == "1"
+    cookie_samesite: str = os.getenv("COOKIE_SAMESITE", "Lax")
+    force_https: bool = os.getenv("FORCE_HTTPS", "0") == "1"
+    rate_limit_storage_uri: str = os.getenv("RATELIMIT_STORAGE_URI", "memory://")
+    mysql_ssl_ca: str = os.getenv("MYSQL_SSL_CA", "")
+    document_encryption_key: str = os.getenv("DOCUMENT_ENCRYPTION_KEY", "")
+    trusted_proxy_hops: int = int(os.getenv("TRUSTED_PROXY_HOPS", "0"))
 
     sqlalchemy_database_uri: str = os.getenv(
         "DATABASE_URL",
@@ -38,7 +46,9 @@ class AppSettings:
     chroma_persist_dir: str = os.getenv(
         "CHROMA_PERSIST_DIR", str(PROJECT_ROOT / "vector_store" / "chroma")
     )
+    dataset_dir: str = os.getenv("DATASET_DIR", str(PROJECT_ROOT / "data"))
     max_content_length_bytes: int = int(os.getenv("MAX_UPLOAD_SIZE_MB", "50")) * 1024 * 1024
+    async_document_processing: bool = os.getenv("DOCUMENT_PROCESSING_ASYNC", "1") == "1"
 
 
 def load_flask_config(overrides: dict[str, object] | None = None) -> dict[str, object]:
@@ -47,10 +57,19 @@ def load_flask_config(overrides: dict[str, object] | None = None) -> dict[str, o
     config: dict[str, object] = {
         "APP_NAME": s.app_name,
         "ENV": s.env,
-        "DEBUG": s.debug,
+        "DEBUG": s.debug and s.env != "production",
         "SECRET_KEY": s.secret_key,
         "JWT_SECRET_KEY": s.jwt_secret_key,
         "JWT_ACCESS_EXPIRES_MINUTES": s.jwt_access_expires_minutes,
+        "JWT_REFRESH_EXPIRES_DAYS": s.jwt_refresh_expires_days,
+        "COOKIE_SECURE": s.cookie_secure or s.env == "production",
+        "COOKIE_SAMESITE": s.cookie_samesite,
+        "FORCE_HTTPS": s.force_https or s.env == "production",
+        "RATELIMIT_STORAGE_URI": s.rate_limit_storage_uri,
+        "RATELIMIT_ENABLED": True,
+        "DOCUMENT_ENCRYPTION_KEY": s.document_encryption_key,
+        "MYSQL_SSL_CA": s.mysql_ssl_ca,
+        "TRUSTED_PROXY_HOPS": s.trusted_proxy_hops,
         "CORS_ORIGINS": [origin.strip() for origin in s.cors_origins.split(",") if origin.strip()],
         "SQLALCHEMY_DATABASE_URI": s.sqlalchemy_database_uri,
         "SQLALCHEMY_TRACK_MODIFICATIONS": False,
@@ -59,8 +78,15 @@ def load_flask_config(overrides: dict[str, object] | None = None) -> dict[str, o
         "PROCESSED_DIR": s.processed_dir,
         "REPORTS_DIR": s.reports_dir,
         "CHROMA_PERSIST_DIR": s.chroma_persist_dir,
+        "DATASET_DIR": s.dataset_dir,
         "MAX_CONTENT_LENGTH": s.max_content_length_bytes,
+        "DOCUMENT_PROCESSING_ASYNC": s.async_document_processing,
     }
+    if s.mysql_ssl_ca:
+        config["SQLALCHEMY_ENGINE_OPTIONS"] = {
+            "pool_pre_ping": True,
+            "connect_args": {"ssl": {"ca": s.mysql_ssl_ca}},
+        }
     if overrides:
         config.update(overrides)
     return config

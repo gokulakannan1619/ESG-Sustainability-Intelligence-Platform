@@ -87,7 +87,7 @@ def ensure_default_frameworks() -> None:
 def evaluate_company_compliance(
     company_id: str, reporting_year: int = 2025, framework_code: str | None = None
 ) -> list[dict[str, Any]]:
-    """Evaluate disclosure completeness without misclassifying missing evidence as non-compliance."""
+    """Evaluate disclosure completeness without misclassifying missing evidence."""
     ensure_default_frameworks()
 
     metrics = (
@@ -118,17 +118,6 @@ def evaluate_company_compliance(
                 m for m in metrics if any(kw in m.metric_name.lower() for kw in keywords[:4])
             ]
 
-            if matching_ev and matching_metrics:
-                status = "Disclosed"
-                notes = f"Backed by {len(matching_ev)} primary evidence record(s) and {len(matching_metrics)} extracted metric(s)."
-            elif matching_ev or matching_metrics:
-                status = "Partially Disclosed"
-                notes = "Partial evidence or metric found; additional verification recommended."
-            else:
-                # Missing information is NEVER automatically classified as Potential Non-Compliance
-                status = "Missing Information"
-                notes = "No supporting disclosure evidence found yet for this reporting period."
-
             existing = (
                 db.session.query(ComplianceResult)
                 .filter_by(
@@ -145,6 +134,31 @@ def evaluate_company_compliance(
                     reporting_year=reporting_year,
                 )
                 db.session.add(existing)
+                db.session.flush()
+
+            if not existing.applicable:
+                status = "Not Applicable"
+                notes = (
+                    "Requirement marked not applicable; disclosure completeness was not evaluated."
+                )
+            elif not existing.material:
+                status = "Not Material"
+                notes = (
+                    "Requirement marked non-material; disclosure completeness was not evaluated."
+                )
+            elif matching_ev and matching_metrics:
+                status = "Disclosed"
+                notes = (
+                    f"Backed by {len(matching_ev)} primary evidence record(s) and "
+                    f"{len(matching_metrics)} extracted metric(s)."
+                )
+            elif matching_ev or matching_metrics:
+                status = "Partially Disclosed"
+                notes = "Partial evidence or metric found; additional verification recommended."
+            else:
+                # Missing information is NEVER automatically classified as Potential Non-Compliance
+                status = "Missing Information"
+                notes = "No supporting disclosure evidence found yet for this reporting period."
 
             existing.status = status
             existing.evidence_ids_json = [ev.id for ev in matching_ev]

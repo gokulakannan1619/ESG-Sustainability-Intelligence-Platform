@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import io
 from pathlib import Path
 
-from flask import Blueprint, jsonify, request, send_file
+from flask import Blueprint, current_app, jsonify, request, send_file
 
 from app.exceptions.handlers import AppError, NotFoundError
 from app.extensions import db
@@ -13,9 +14,12 @@ from app.services.document_service import (
     list_documents,
     list_metrics,
     process_stored_document,
+    queue_document_processing,
     serialize_document,
+    store_document_upload,
     upload_and_process_document,
 )
+from app.services.file_encryption import read_document
 
 documents_bp = Blueprint("documents", __name__, url_prefix="/api/v1")
 
@@ -41,9 +45,19 @@ def upload_document():
         raise AppError("Missing 'company_id'", status_code=400)
     check_company_access(company_id)
 
-    reporting_year = int(request.form.get("reporting_year", "2025"))
+    year_value = request.form.get("reporting_year", "2025")
+    try:
+        reporting_year = int(year_value)
+    except ValueError as exc:
+        raise AppError("Reporting year must be a whole number", status_code=400) from exc
+    if not 1900 <= reporting_year <= 2200:
+        raise AppError("Reporting year must be between 1900 and 2200", status_code=400)
     facility_id = request.form.get("facility_id")
     doc_type = request.form.get("document_type")
+    if current_app.config.get("DOCUMENT_PROCESSING_ASYNC", True):
+        doc = store_document_upload(file, company_id, reporting_year, facility_id, doc_type)
+        queue_document_processing(doc.id, current_app._get_current_object())  # type: ignore[attr-defined]
+        return jsonify(serialize_document(doc)), 202
     result = upload_and_process_document(file, company_id, reporting_year, facility_id, doc_type)
     return jsonify(result), 201
 
@@ -55,6 +69,9 @@ def retry_document(document_id: str):
     if not doc:
         raise NotFoundError(f"Document {document_id} not found")
     check_company_access(doc.company_id)
+    if current_app.config.get("DOCUMENT_PROCESSING_ASYNC", True):
+        queue_document_processing(document_id, current_app._get_current_object())  # type: ignore[attr-defined]
+        return jsonify(serialize_document(doc)), 202
     updated = process_stored_document(doc)
     return jsonify(serialize_document(updated)), 200
 
@@ -72,7 +89,13 @@ def download_document_file(document_id: str):
     if not doc or not Path(doc.storage_path).exists():
         raise NotFoundError(f"Document file {document_id} not found")
     check_company_access(doc.company_id)
-    return send_file(doc.storage_path, download_name=doc.filename)
+    file_bytes = read_document(Path(doc.storage_path))
+    return send_file(
+        io.BytesIO(file_bytes),
+        download_name=doc.filename,
+        mimetype=doc.mime_type,
+        as_attachment=True,
+    )
 
 
 @documents_bp.get("/metrics")

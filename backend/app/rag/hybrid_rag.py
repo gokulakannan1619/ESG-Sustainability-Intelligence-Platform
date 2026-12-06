@@ -2,15 +2,19 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import logging
 import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import chromadb
-from chromadb.api.types import Documents, EmbeddingFunction, Embeddings
+import numpy as np
+from chromadb.api.types import Documents, Embeddable, EmbeddingFunction, Embeddings, Metadata
 from rank_bm25 import BM25Okapi
+
+logger = logging.getLogger(__name__)
 
 
 def _tokenize(text: str) -> list[str]:
@@ -34,19 +38,23 @@ class LocalDeterministicEmbedder(EmbeddingFunction[Documents]):
                 sign = 1.0 if (digest[2] & 1) == 0 else -1.0
                 vec[idx] += sign
             norm = math.sqrt(sum(v * v for v in vec)) or 1.0
-            vectors.append([v / norm for v in vec])
+            vectors.append(np.asarray([v / norm for v in vec], dtype=np.float32))
         return vectors
 
 
 def build_embedding_function(model_name: str = "all-MiniLM-L6-v2") -> EmbeddingFunction[Documents]:
-    """Use SentenceTransformers if installed locally; otherwise fall back to deterministic embedder."""
+    """Use SentenceTransformers locally, falling back to deterministic embeddings."""
     if importlib.util.find_spec("sentence_transformers") is not None:
         try:
             from chromadb.utils import embedding_functions
 
             return embedding_functions.SentenceTransformerEmbeddingFunction(model_name=model_name)
         except Exception:
-            pass
+            logger.exception(
+                "Could not initialize SentenceTransformers; using local hash embeddings"
+            )
+    else:
+        logger.info("SentenceTransformers is unavailable; using local hash embeddings")
     return LocalDeterministicEmbedder()
 
 
@@ -66,7 +74,10 @@ class HybridRAGEngine:
         self.embedding_fn = build_embedding_function()
         self.collection = self.client.get_or_create_collection(
             name=collection_name,
-            embedding_function=self.embedding_fn,
+            embedding_function=cast(
+                EmbeddingFunction[Embeddable],
+                self.embedding_fn,
+            ),
         )
 
     def index_chunks(self, chunks: list[IndexedDocumentChunk]) -> None:
@@ -74,7 +85,14 @@ class HybridRAGEngine:
             return
         ids = [c.chunk_id for c in chunks]
         docs = [c.content for c in chunks]
-        metas = [{k: v for k, v in c.metadata.items() if v is not None} for c in chunks]
+        metas: list[Metadata] = []
+        for chunk in chunks:
+            metadata = {
+                key: value
+                for key, value in chunk.metadata.items()
+                if value is None or isinstance(value, str | int | float | bool)
+            }
+            metas.append(metadata)
         self.collection.upsert(ids=ids, documents=docs, metadatas=metas)
 
     def search(
@@ -126,6 +144,7 @@ class HybridRAGEngine:
             for rank, chunk_id in enumerate(ids):
                 vector_rank_by_chunk[str(chunk_id)] = rank + 1
         except Exception:
+            logger.warning("Vector retrieval failed; ranking results with BM25 only", exc_info=True)
             vector_rank_by_chunk = {}
 
         # 3. Reciprocal Rank Fusion (RRF)

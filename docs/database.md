@@ -6,7 +6,7 @@ All structured application data is stored locally in MySQL 8 (`esg_intelligence_
 
 | # | Table | Purpose & Key Relationships |
 |---|---|---|
-| 1 | `users` | Local user accounts, bcrypt/argon2 password hashes, active flag |
+| 1 | `users` | Local user accounts, bcrypt password hashes, active flag |
 | 2 | `roles` | `Administrator`, `Sustainability Manager`, `Reviewer`, `Viewer` |
 | 3 | `user_roles` | M:N user-to-role assignment with optional `company_id` scope |
 | 4 | `companies` | Legal entity, industry, HQ location, reporting period, selected frameworks |
@@ -31,3 +31,10 @@ All structured application data is stored locally in MySQL 8 (`esg_intelligence_
 | 23 | `approvals` | Human reviewer approvals/rejections, mandatory rejection reason, reviewer ID |
 | 24 | `audit_logs` | Immutable end-to-end lineage (`Question -> Workflow -> Agent -> Source -> Final`) |
 | 25 | `reports` | Generated PDF/Excel report metadata, file paths, reporting period, version |
+
+## Security Support Tables
+
+| Table | Purpose |
+|---|---|
+| `auth_sessions` | Revocable browser sessions with refresh-token hashes and expiry |
+| `security_audit_events` | Authentication events and authenticated API mutation audit trail |

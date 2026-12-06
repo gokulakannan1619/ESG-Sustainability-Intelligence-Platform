@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from itertools import combinations
 from typing import Any
+
+from sqlalchemy import func
 
 from app.exceptions.handlers import AppError, NotFoundError
 from app.extensions import db
@@ -24,54 +27,78 @@ def detect_metric_conflicts(company_id: str, reporting_year: int) -> list[Confli
         grouped.setdefault(key, []).append(m)
 
     created_or_existing: list[Conflict] = []
-    for (metric_key, _fac_id), group in grouped.items():
+    for (_metric_key, _fac_id), group in grouped.items():
         if len(group) < 2:
             continue
-        # Compare distinct normalized values with matching normalized units
-        first = group[0]
-        for other in group[1:]:
-            if (
-                first.normalized_unit == other.normalized_unit
-                and abs(first.normalized_value - other.normalized_value) > 1e-4
-                and first.document_id != other.document_id
-            ):
-                ev_left = (
-                    db.session.query(Evidence).filter_by(document_id=first.document_id).first()
+        for first, other in combinations(group, 2):
+            if first.document_id == other.document_id:
+                continue
+            unit_mismatch = first.normalized_unit.casefold() != other.normalized_unit.casefold()
+            value_difference = abs(first.normalized_value - other.normalized_value)
+            quality_mismatch = first.data_quality.casefold() != other.data_quality.casefold()
+            if not (unit_mismatch or value_difference > 1e-4 or quality_mismatch):
+                continue
+
+            existing = (
+                db.session.query(Conflict)
+                .filter_by(
+                    company_id=company_id,
+                    metric_name=first.metric_name,
+                    reporting_year=reporting_year,
                 )
-                ev_right = (
-                    db.session.query(Evidence).filter_by(document_id=other.document_id).first()
+                .first()
+            )
+            if existing:
+                created_or_existing.append(existing)
+                break
+
+            ev_left = _evidence_for_metric(first)
+            ev_right = _evidence_for_metric(other)
+            differences = []
+            if unit_mismatch:
+                differences.append(
+                    f"Normalized unit mismatch: {first.normalized_unit} vs "
+                    f"{other.normalized_unit}"
+                )
+            if value_difference > 1e-4:
+                differences.append(f"Delta of {value_difference:.4f} {first.normalized_unit}")
+            if quality_mismatch:
+                differences.append(
+                    f"Data quality differs: {first.data_quality} vs {other.data_quality}"
                 )
 
-                existing = (
-                    db.session.query(Conflict)
-                    .filter_by(
-                        company_id=company_id,
-                        metric_name=first.metric_name,
-                        reporting_year=reporting_year,
-                    )
-                    .first()
-                )
-                if not existing:
-                    diff = abs(first.normalized_value - other.normalized_value)
-                    existing = Conflict(
-                        company_id=company_id,
-                        metric_name=first.metric_name,
-                        reporting_year=reporting_year,
-                        left_evidence_id=ev_left.id if ev_left else None,
-                        right_evidence_id=ev_right.id if ev_right else None,
-                        difference_summary=f"Delta of {diff:.4f} {first.normalized_unit}",
-                        reason="Different normalized values reported across independent source documents.",
-                        status="Open",
-                    )
-                    db.session.add(existing)
-                    db.session.flush()
-                created_or_existing.append(existing)
+            conflict = Conflict(
+                company_id=company_id,
+                metric_name=first.metric_name,
+                reporting_year=reporting_year,
+                left_evidence_id=ev_left.id if ev_left else None,
+                right_evidence_id=ev_right.id if ev_right else None,
+                difference_summary="; ".join(differences)[:255],
+                reason="Metric values, normalized units, or actual/estimated classifications "
+                "differ across independent source documents.",
+                status="Open",
+            )
+            db.session.add(conflict)
+            db.session.flush()
+            created_or_existing.append(conflict)
+            break
 
     db.session.commit()
     return created_or_existing
 
 
-def _serialize_conflict_side(evidence_id: str | None) -> dict[str, Any]:
+def _evidence_for_metric(metric: ExtractedMetric) -> Evidence | None:
+    query = db.session.query(Evidence).filter_by(document_id=metric.document_id)
+    if metric.page_number is not None:
+        query = query.filter_by(page_number=metric.page_number)
+    elif metric.paragraph_ref:
+        query = query.filter_by(paragraph_ref=metric.paragraph_ref)
+    elif metric.cell_ref:
+        query = query.filter_by(cell_ref=metric.cell_ref)
+    return query.order_by(Evidence.is_primary.desc()).first()
+
+
+def _serialize_conflict_side(evidence_id: str | None, metric_name: str) -> dict[str, Any]:
     if not evidence_id:
         return {
             "evidence_id": "",
@@ -100,7 +127,12 @@ def _serialize_conflict_side(evidence_id: str | None) -> dict[str, Any]:
     doc = db.session.get(Document, ev.document_id) if ev.document_id else None
     fac = db.session.get(Facility, ev.facility_id) if ev.facility_id else None
     metric = (
-        db.session.query(ExtractedMetric).filter_by(document_id=ev.document_id).first()
+        db.session.query(ExtractedMetric)
+        .filter(
+            ExtractedMetric.document_id == ev.document_id,
+            func.lower(ExtractedMetric.metric_name) == metric_name.casefold(),
+        )
+        .first()
         if ev.document_id
         else None
     )
@@ -134,8 +166,8 @@ def list_conflicts(company_id: str | None = None) -> list[dict[str, Any]]:
             "status": c.status,
             "difference_summary": c.difference_summary,
             "reason": c.reason,
-            "left_source": _serialize_conflict_side(c.left_evidence_id),
-            "right_source": _serialize_conflict_side(c.right_evidence_id),
+            "left_source": _serialize_conflict_side(c.left_evidence_id, c.metric_name),
+            "right_source": _serialize_conflict_side(c.right_evidence_id, c.metric_name),
             "reviewer_decision": c.reviewer_decision,
             "resolution_explanation": c.resolution_explanation,
             "resolved_at": c.resolved_at.isoformat() if c.resolved_at else None,
@@ -157,7 +189,9 @@ def resolve_conflict(conflict_id: str, action: str, explanation: str) -> dict[st
         "Escalate": "Escalated",
         "Resolve": "Resolved",
     }
-    conflict.status = status_map.get(action, "Investigating")
+    if action not in status_map:
+        raise AppError(f"Unknown conflict resolution action: {action}", status_code=400)
+    conflict.status = status_map[action]
     conflict.reviewer_decision = action
     conflict.resolution_explanation = explanation.strip()
     if conflict.status == "Resolved":

@@ -4,16 +4,21 @@ import {
   Bell,
   Building2,
   Calendar,
+  LogOut,
   Menu,
   Monitor,
   Sun,
   UserCircle2,
 } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { SearchInput } from '@/components/common/SearchInput';
 import { REPORTING_YEARS } from '@/constants/navigation';
 import { useWorkspace } from '@/hooks/useWorkspace';
+import { useAuth } from '@/hooks/useAuth';
 import { Breadcrumbs } from './Breadcrumbs';
+import { useToast } from '@/hooks/useToast';
 
 const WORKFLOW_BADGE_LABELS = {
   idle: { label: 'Workflows: Idle', tone: 'neutral' as const },
@@ -23,8 +28,15 @@ const WORKFLOW_BADGE_LABELS = {
 };
 
 export function TopNavbar() {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { isAuthenticated, logout } = useAuth();
+  const { notify } = useToast();
   const {
     companies,
+    companiesLoading,
+    companiesError,
+    refreshCompanies,
     selectedCompanyId,
     setSelectedCompanyId,
     reportingYear,
@@ -39,6 +51,20 @@ export function TopNavbar() {
 
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const badgeMeta = WORKFLOW_BADGE_LABELS[workflowStatus];
+
+  const signOut = async () => {
+    try {
+      await logout();
+      queryClient.clear();
+      navigate('/login', { replace: true });
+    } catch (error) {
+      notify({
+        type: 'error',
+        title: 'Sign out failed',
+        description: error instanceof Error ? error.message : 'Unable to end this session.',
+      });
+    }
+  };
 
   return (
     <header className="sticky top-0 z-30 flex h-[68px] shrink-0 items-center justify-between gap-3 border-b border-border bg-card px-4 lg:px-6">
@@ -71,14 +97,33 @@ export function TopNavbar() {
             aria-label="Select company"
             value={selectedCompanyId}
             onChange={(e) => setSelectedCompanyId(e.target.value)}
+            disabled={companiesLoading || companies.length === 0}
             className="bg-transparent text-xs font-medium text-text-main focus:outline-none max-w-[200px]"
           >
+            {companies.length === 0 ? (
+              <option value="">
+                {companiesLoading
+                  ? 'Loading companies...'
+                  : companiesError
+                    ? 'Companies unavailable'
+                    : 'No companies found'}
+              </option>
+            ) : null}
             {companies.map((company) => (
               <option key={company.id} value={company.id}>
                 {company.name}
               </option>
             ))}
           </select>
+          {companiesError ? (
+            <button
+              type="button"
+              onClick={refreshCompanies}
+              className="text-xs font-medium text-primary hover:underline"
+            >
+              Retry
+            </button>
+          ) : null}
         </div>
 
         {/* Reporting year selector */}
@@ -136,14 +181,24 @@ export function TopNavbar() {
           ) : null}
         </div>
 
-        {/* User profile */}
-        <div className="flex items-center gap-2 rounded-lg border border-border px-2.5 py-1.5">
-          <UserCircle2 className="h-5 w-5 text-primary shrink-0" />
-          <div className="hidden lg:block leading-tight">
-            <p className="text-xs font-semibold text-text-main">Administrator</p>
-            <p className="text-[10px] text-text-secondary">Local Workspace</p>
-          </div>
-        </div>
+        {isAuthenticated ? (
+          <button
+            type="button"
+            onClick={signOut}
+            className="inline-flex h-9 items-center gap-2 rounded-lg border border-border px-2.5 text-xs font-medium text-text-main hover:bg-workspace"
+          >
+            <UserCircle2 className="h-4 w-4 text-primary" />
+            <span className="hidden lg:inline">Sign out</span>
+            <LogOut className="h-3.5 w-3.5" />
+          </button>
+        ) : (
+          <Link
+            to="/login"
+            className="inline-flex h-9 items-center rounded-lg border border-border px-3 text-xs font-medium text-text-main hover:bg-workspace"
+          >
+            Sign in
+          </Link>
+        )}
       </div>
     </header>
   );

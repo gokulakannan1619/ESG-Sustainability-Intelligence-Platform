@@ -6,6 +6,8 @@ import type {
   Company,
   ComplianceRequirementResult,
   ConflictRecord,
+  CsvDataset,
+  CsvDatasetPage,
   DashboardSummary,
   EmissionFactor,
   ESGDocument,
@@ -26,6 +28,23 @@ export const dashboardService = {
     const { data } = await apiClient.get<DashboardSummary>('/dashboard/summary', {
       params: { company_id: companyId, year },
     });
+    return data;
+  },
+};
+
+export const datasetsService = {
+  list: async (): Promise<CsvDataset[]> => {
+    const { data } = await apiClient.get<CsvDataset[]>('/datasets');
+    return data;
+  },
+  getRows: async (
+    datasetId: string,
+    params: { page: number; page_size: number; search?: string }
+  ): Promise<CsvDatasetPage> => {
+    const { data } = await apiClient.get<CsvDatasetPage>(
+      `/datasets/${encodeURIComponent(datasetId)}/rows`,
+      { params }
+    );
     return data;
   },
 };
@@ -190,6 +209,16 @@ export const complianceConflictsService = {
     const { data } = await apiClient.get<ComplianceRequirementResult[]>('/compliance', {
       params: { company_id: companyId, framework: framework || undefined },
     });
+    return data;
+  },
+  updateAssessment: async (
+    resultId: string,
+    payload: { applicable: boolean; material: boolean; rationale: string }
+  ): Promise<ComplianceRequirementResult> => {
+    const { data } = await apiClient.put<ComplianceRequirementResult>(
+      `/compliance/${resultId}/assessment`,
+      payload
+    );
     return data;
   },
   listConflicts: async (companyId?: string): Promise<ConflictRecord[]> => {

@@ -1,6 +1,8 @@
 # Core Flask Backend & MySQL 8 Stack
 Flask==3.1.0
 Flask-CORS==5.0.1
+Flask-Limiter==3.12
+redis==5.2.1
 Flask-SQLAlchemy==3.1.1
 Flask-Migrate==4.1.0
 SQLAlchemy==2.0.38

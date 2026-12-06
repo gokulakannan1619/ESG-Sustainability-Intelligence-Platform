@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
-from flask import Blueprint, Response, current_app, jsonify, request, send_file
+from flask import Blueprint, Response, current_app, jsonify, request, send_file, stream_with_context
+from sqlalchemy import case, func
 
 from app.agents import AGENT_REGISTRY
 from app.agents.base import AgentInput
@@ -11,8 +13,15 @@ from app.exceptions.handlers import AppError, NotFoundError
 from app.extensions import db
 from app.models.agents import AgentLog, WorkflowRun
 from app.models.documents import Document, ExtractedMetric
-from app.models.esg_governance import AuditLog, Calculation, ComplianceResult, Conflict, Report
-from app.models.identity import Company, Facility
+from app.models.esg_governance import (
+    Approval,
+    AuditLog,
+    Calculation,
+    ComplianceResult,
+    Conflict,
+    Report,
+)
+from app.models.identity import Company, Facility, User
 from app.models.questionnaires import Answer, Question, Questionnaire
 from app.services.auth_service import check_company_access, require_auth
 from app.services.report_service import generate_esg_report, list_reports
@@ -24,25 +33,35 @@ operations_bp = Blueprint("operations", __name__, url_prefix="/api/v1")
 @operations_bp.get("/agents")
 @require_auth()
 def get_agents():
-    logs = db.session.query(AgentLog).all()
+    log_stats = (
+        db.session.query(
+            AgentLog.agent_name.label("agent_name"),
+            func.sum(case((AgentLog.level != "ERROR", 1), else_=0)).label("success_count"),
+            func.sum(case((AgentLog.level == "ERROR", 1), else_=0)).label("failed_count"),
+            func.avg(AgentLog.duration_ms).label("avg_duration"),
+            func.max(AgentLog.created_at).label("last_execution"),
+        )
+        .group_by(AgentLog.agent_name)
+        .all()
+    )
+    stats_by_agent = {row.agent_name: row for row in log_stats}
     agents_out = []
     for agent in AGENT_REGISTRY.all():
-        agent_logs = [l for l in logs if l.agent_name == agent.name]
-        success_cnt = sum(1 for l in agent_logs if l.level != "ERROR")
-        fail_cnt = sum(1 for l in agent_logs if l.level == "ERROR")
-        durations = [l.duration_ms for l in agent_logs if l.duration_ms is not None]
-        avg_dur = int(sum(durations) / len(durations)) if durations else None
-        last_exec = agent_logs[-1].created_at.isoformat() if agent_logs else None
+        stats = stats_by_agent.get(agent.name)
         agents_out.append(
             {
                 "id": agent.agent_id,
                 "name": agent.name,
                 "responsibility": agent.responsibility,
                 "registration_status": "Registered",
-                "last_execution_at": last_exec,
-                "successful_executions": success_cnt,
-                "failed_executions": fail_cnt,
-                "avg_duration_ms": avg_dur,
+                "last_execution_at": (
+                    stats.last_execution.isoformat() if stats and stats.last_execution else None
+                ),
+                "successful_executions": int(stats.success_count or 0) if stats else 0,
+                "failed_executions": int(stats.failed_count or 0) if stats else 0,
+                "avg_duration_ms": (
+                    int(stats.avg_duration) if stats and stats.avg_duration else None
+                ),
                 "tools": agent.tools,
                 "input_schema": agent.input_schema,
                 "output_schema": agent.output_schema,
@@ -158,9 +177,29 @@ def stream_workflow(workflow_id: str):
     wf = db.session.get(WorkflowRun, workflow_id)
     if not wf:
         raise NotFoundError(f"Workflow {workflow_id} not found")
+    check_company_access(wf.company_id)
     company_names = {c.id: c.name for c in db.session.query(Company).all()}
-    payload = json.dumps(_serialize_workflow(wf, company_names))
-    return Response(f"data: {payload}\n\n", mimetype="text/event-stream")
+
+    def event_stream():
+        last_payload = None
+        for _ in range(120):
+            current = db.session.get(WorkflowRun, workflow_id)
+            if not current:
+                return
+            status = current.status
+            payload = json.dumps(_serialize_workflow(current, company_names))
+            db.session.remove()
+            if payload != last_payload:
+                yield f"data: {payload}\n\n"
+                last_payload = payload
+            else:
+                yield ": keepalive\n\n"
+            if status not in ("queued", "running"):
+                return
+            time.sleep(1)
+        yield "event: timeout\ndata: {}\n\n"
+
+    return Response(stream_with_context(event_stream()), mimetype="text/event-stream")
 
 
 @operations_bp.get("/logs")
@@ -181,17 +220,19 @@ def get_logs():
         jsonify(
             [
                 {
-                    "id": l.id,
-                    "timestamp": l.created_at.isoformat(),
-                    "level": l.level,
-                    "log_type": l.log_type,
-                    "workflow_id": l.workflow_id,
-                    "agent_name": l.agent_name,
-                    "tool_name": l.tool_name,
-                    "message": l.message,
-                    "duration_ms": l.duration_ms,
+                    "id": log_entry.id,
+                    "timestamp": log_entry.created_at.isoformat(),
+                    "level": log_entry.level,
+                    "log_type": log_entry.log_type,
+                    "workflow_id": log_entry.workflow_id,
+                    "agent_name": log_entry.agent_name,
+                    "tool_name": log_entry.tool_name,
+                    "message": log_entry.message,
+                    "duration_ms": log_entry.duration_ms,
+                    "tokens_used": log_entry.tokens_used,
+                    "retry_number": log_entry.retry_number,
                 }
-                for l in rows
+                for log_entry in rows
             ]
         ),
         200,
@@ -240,7 +281,44 @@ def get_audit():
     if company_id:
         q = q.filter_by(company_id=company_id)
     rows = q.order_by(AuditLog.created_at.desc()).limit(200).all()
-    q_texts = {question.id: question.question_text for question in db.session.query(Question).all()}
+    question_ids = {row.question_id for row in rows if row.question_id}
+    q_texts = (
+        {
+            question.id: question.question_text
+            for question in db.session.query(Question).filter(Question.id.in_(question_ids)).all()
+        }
+        if question_ids
+        else {}
+    )
+    answer_rows = (
+        db.session.query(Answer.id, Answer.question_id)
+        .filter(Answer.question_id.in_(question_ids))
+        .all()
+        if question_ids
+        else []
+    )
+    answer_questions = {answer_id: question_id for answer_id, question_id in answer_rows}
+    approval_history: dict[str, list[dict[str, str | None]]] = {}
+    answer_ids = [answer_id for answer_id, _ in answer_rows]
+    if answer_ids:
+        approvals = (
+            db.session.query(Approval, User.full_name)
+            .outerjoin(User, Approval.reviewer_id == User.id)
+            .filter(Approval.answer_id.in_(answer_ids))
+            .order_by(Approval.created_at.asc())
+            .all()
+        )
+        for approval, reviewer_name in approvals:
+            question_id = answer_questions.get(approval.answer_id)
+            if question_id:
+                approval_history.setdefault(question_id, []).append(
+                    {
+                        "decision": approval.decision,
+                        "reason": approval.reason,
+                        "reviewer_name": reviewer_name,
+                        "created_at": approval.created_at.isoformat(),
+                    }
+                )
     return (
         jsonify(
             [
@@ -259,6 +337,7 @@ def get_audit():
                     "reviewer_name": a.reviewer_name,
                     "final_answer_summary": a.final_answer_summary or "",
                     "updated_at": a.updated_at.isoformat(),
+                    "approval_history": approval_history.get(a.question_id or "", []),
                 }
                 for a in rows
             ]
@@ -281,7 +360,6 @@ def get_dashboard_summary():
     calc_q = db.session.query(Calculation).filter_by(reporting_year=year)
     conf_q = db.session.query(Conflict).filter_by(status="Open")
     met_q = db.session.query(ExtractedMetric).filter_by(reporting_year=year)
-    qn_q = db.session.query(Questionnaire).filter_by(reporting_year=year)
 
     if company_id:
         fac_q = fac_q.filter_by(company_id=company_id)
@@ -289,64 +367,81 @@ def get_dashboard_summary():
         calc_q = calc_q.filter_by(company_id=company_id)
         conf_q = conf_q.filter_by(company_id=company_id)
         met_q = met_q.filter_by(company_id=company_id)
-        qn_q = qn_q.filter_by(company_id=company_id)
 
-    docs = doc_q.all()
-    processed_docs = [d for d in docs if d.status == "processed"]
-    calcs = calc_q.all()
-    metrics = met_q.all()
-    qns = qn_q.all()
+    document_count, processed_document_count = doc_q.with_entities(
+        func.count(Document.id),
+        func.sum(case((Document.status == "processed", 1), else_=0)),
+    ).one()
+    calc_rows = (
+        calc_q.with_entities(Calculation.scope, func.sum(Calculation.result_tco2e))
+        .group_by(Calculation.scope)
+        .all()
+    )
+    scope_totals = {scope: round(float(total), 4) for scope, total in calc_rows}
+    total_emissions = round(sum(float(total) for _, total in calc_rows), 4)
 
-    qn_ids = [q.id for q in qns]
-    answers = (
+    answer_query = (
         db.session.query(Answer)
         .join(Question, Answer.question_id == Question.id)
-        .filter(Question.questionnaire_id.in_(qn_ids))
-        .all()
-        if qn_ids
-        else []
+        .join(Questionnaire, Question.questionnaire_id == Questionnaire.id)
+        .filter(Questionnaire.reporting_year == year)
     )
-    total_questions = len(answers)
-    answered_questions = sum(1 for a in answers if a.status not in ("Not Started", "Not Found"))
-    ev_covered = sum(1 for a in answers if a.evidence_ids_json)
+    evidence_query = (
+        db.session.query(Answer.evidence_ids_json)
+        .join(Question, Answer.question_id == Question.id)
+        .join(Questionnaire, Question.questionnaire_id == Questionnaire.id)
+        .filter(Questionnaire.reporting_year == year)
+    )
+    if company_id:
+        answer_query = answer_query.filter(Questionnaire.company_id == company_id)
+        evidence_query = evidence_query.filter(Questionnaire.company_id == company_id)
+    total_questions, answered_questions = answer_query.with_entities(
+        func.count(Answer.id),
+        func.sum(
+            case(
+                (Answer.status.notin_(("Not Started", "Not Found")), 1),
+                else_=0,
+            )
+        ),
+    ).one()
+    evidence_refs = evidence_query.all()
+    total_questions = int(total_questions or 0)
+    answered_questions = int(answered_questions or 0)
+    ev_covered = sum(1 for (refs,) in evidence_refs if refs)
     evidence_coverage_pct = (
         round((ev_covered / total_questions) * 100, 1) if total_questions > 0 else None
     )
 
-    scope_totals: dict[str, float] = {}
-    for c in calcs:
-        scope_totals[c.scope] = round(scope_totals.get(c.scope, 0.0) + c.result_tco2e, 4)
-
-    esg_counts: dict[str, int] = {}
-    for m in metrics:
-        esg_counts[m.category] = esg_counts.get(m.category, 0) + 1
+    esg_counts = dict(
+        met_q.with_entities(ExtractedMetric.category, func.count(ExtractedMetric.id))
+        .group_by(ExtractedMetric.category)
+        .all()
+    )
 
     comp_rows = (
         db.session.query(ComplianceResult)
+        .with_entities(ComplianceResult.status, func.count(ComplianceResult.id))
         .filter_by(company_id=company_id, reporting_year=year)
+        .group_by(ComplianceResult.status)
         .all()
         if company_id
         else []
     )
-    comp_counts: dict[str, int] = {}
-    for r in comp_rows:
-        comp_counts[r.status] = comp_counts.get(r.status, 0) + 1
+    comp_counts = dict(comp_rows)
 
     return (
         jsonify(
             {
                 "total_companies": total_companies,
                 "total_facilities": fac_q.count(),
-                "uploaded_documents": len(docs),
-                "processed_documents": len(processed_docs),
+                "uploaded_documents": int(document_count or 0),
+                "processed_documents": int(processed_document_count or 0),
                 "total_questions": total_questions,
                 "answered_questions": answered_questions,
                 "extraction_accuracy_pct": None,
                 "autofill_accuracy_pct": None,
                 "evidence_coverage_pct": evidence_coverage_pct,
-                "total_emissions_tco2e": (
-                    round(sum(c.result_tco2e for c in calcs), 4) if calcs else None
-                ),
+                "total_emissions_tco2e": round(total_emissions, 4) if calc_rows else None,
                 "open_conflicts": conf_q.count(),
                 "scope_breakdown": [{"scope": k, "tco2e": v} for k, v in scope_totals.items()],
                 "monthly_emissions": [],

@@ -13,6 +13,7 @@ from app.models.esg_governance import (
 )
 from app.models.identity import Company, Facility, Role, User, UserRole
 from app.models.questionnaires import Answer, Question, Questionnaire
+from app.models.security import AuthSession, SecurityAuditEvent
 
 __all__ = [
     "User",
@@ -40,4 +41,6 @@ __all__ = [
     "Approval",
     "AuditLog",
     "Report",
+    "AuthSession",
+    "SecurityAuditEvent",
 ]

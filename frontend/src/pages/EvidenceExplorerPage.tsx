@@ -31,6 +31,7 @@ export function EvidenceExplorerPage() {
         query: query || undefined,
         source_type: sourceType || undefined,
       }),
+    enabled: Boolean(selectedCompanyId),
     retry: false,
   });
 

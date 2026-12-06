@@ -4,6 +4,9 @@ import type { CompanyOption, ThemeMode, WorkflowBadgeStatus } from '@/types/navi
 
 export interface WorkspaceContextValue {
   companies: CompanyOption[];
+  companiesLoading: boolean;
+  companiesError: boolean;
+  refreshCompanies: () => void;
   selectedCompanyId: string;
   selectedCompany: CompanyOption | undefined;
   setSelectedCompanyId: (id: string) => void;

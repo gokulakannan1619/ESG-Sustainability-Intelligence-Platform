@@ -28,6 +28,7 @@ class AgentOutput(BaseModel):
     data: dict[str, Any] = Field(default_factory=dict)
     duration_ms: int = 0
     tokens_used: int | None = None
+    retry_number: int = 0
     error: str | None = None
 
 
@@ -45,7 +46,7 @@ class AgentToolRegistry:
 
 
 class AgentLogger:
-    """Persists real agent execution logs into MySQL agent_logs."""
+    """Adds agent execution logs to the caller's active database transaction."""
 
     @staticmethod
     def log(
@@ -66,22 +67,18 @@ class AgentLogger:
             agent_name,
             message,
         )
-        try:
-            entry = AgentLog(
-                workflow_id=workflow_id,
-                agent_name=agent_name,
-                log_type=log_type,
-                level=level,
-                tool_name=tool_name,
-                message=message,
-                duration_ms=duration_ms,
-                tokens_used=tokens_used,
-                retry_number=retry_number,
-            )
-            db.session.add(entry)
-            db.session.commit()
-        except Exception:
-            db.session.rollback()
+        entry = AgentLog(
+            workflow_id=workflow_id,
+            agent_name=agent_name,
+            log_type=log_type,
+            level=level,
+            tool_name=tool_name,
+            message=message,
+            duration_ms=duration_ms,
+            tokens_used=tokens_used,
+            retry_number=retry_number,
+        )
+        db.session.add(entry)
 
 
 class AgentErrorHandler:
@@ -108,17 +105,27 @@ class BaseAgent(ABC):
     def execute(self, agent_input: AgentInput) -> dict[str, Any]:
         """Run the agent's single-responsibility logic and return structured data."""
 
-    def run(self, agent_input: AgentInput) -> AgentOutput:
+    def run(self, agent_input: AgentInput, retry_number: int = 0) -> AgentOutput:
         start = time.perf_counter()
         try:
             data = self.execute(agent_input)
             duration_ms = max(1, int((time.perf_counter() - start) * 1000))
+            raw_tokens = data.get("tokens_used")
+            tokens_used = (
+                raw_tokens
+                if isinstance(raw_tokens, int)
+                and not isinstance(raw_tokens, bool)
+                and raw_tokens >= 0
+                else None
+            )
             AgentLogger.log(
                 workflow_id=agent_input.workflow_id,
                 agent_name=self.name,
                 message=str(data.get("summary", f"{self.name} completed")),
                 level="INFO",
                 duration_ms=duration_ms,
+                tokens_used=tokens_used,
+                retry_number=retry_number,
             )
             return AgentOutput(
                 agent_name=self.name,
@@ -126,6 +133,7 @@ class BaseAgent(ABC):
                 summary=str(data.get("summary", f"{self.name} completed")),
                 data=data,
                 duration_ms=duration_ms,
+                tokens_used=tokens_used,
             )
         except Exception as exc:
             duration_ms = max(1, int((time.perf_counter() - start) * 1000))
@@ -136,6 +144,7 @@ class BaseAgent(ABC):
                 level="ERROR",
                 log_type="error",
                 duration_ms=duration_ms,
+                retry_number=retry_number,
             )
             return AgentOutput(
                 agent_name=self.name,
@@ -181,7 +190,8 @@ class AgentExecutionService:
             )
         attempt = 0
         while True:
-            out = agent.run(agent_input)
+            out = agent.run(agent_input, retry_number=attempt)
             if out.success or attempt >= max_retries:
+                out.retry_number = attempt
                 return out
             attempt += 1

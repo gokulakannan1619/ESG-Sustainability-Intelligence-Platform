@@ -14,6 +14,7 @@ export function AuditPage() {
   const { data = [], isLoading, isError, refetch } = useQuery({
     queryKey: ['audit-history', selectedCompanyId],
     queryFn: () => reportingAdminService.listAuditHistory(selectedCompanyId),
+    enabled: Boolean(selectedCompanyId),
     retry: false,
   });
 
@@ -36,6 +37,19 @@ export function AuditPage() {
       { accessorKey: 'source_document', header: 'Source' },
       { accessorKey: 'evidence_ref', header: 'Evidence Anchor' },
       { accessorKey: 'extracted_metric', header: 'Metric / Calc' },
+      {
+        accessorKey: 'approval_history',
+        header: 'Review History',
+        cell: ({ row }) =>
+          row.original.approval_history.length > 0
+            ? row.original.approval_history
+                .map(
+                  (entry) =>
+                    `${entry.decision} · ${entry.reviewer_name ?? 'Reviewer'} · ${entry.created_at}`
+                )
+                .join('; ')
+            : 'No review event',
+      },
       {
         accessorKey: 'verification_status',
         header: 'Verification',

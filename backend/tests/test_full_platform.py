@@ -10,6 +10,9 @@ from docx import Document as DocxDocument
 from app import create_app
 from app.agents import AGENT_REGISTRY
 from app.extensions import db
+from app.models.documents import Document, ExtractedMetric
+from app.models.identity import Role, User, UserRole
+from app.models.security import SecurityAuditEvent
 from app.services.conflict_service import detect_metric_conflicts
 from app.workflows.langgraph_runner import resume_workflow_run, start_workflow_run
 
@@ -24,6 +27,7 @@ def _make_app(tmp_path: Path):
             "PROCESSED_DIR": str(tmp_path / "processed"),
             "REPORTS_DIR": str(tmp_path / "reports"),
             "CHROMA_PERSIST_DIR": str(tmp_path / "chroma"),
+            "DOCUMENT_PROCESSING_ASYNC": False,
         }
     )
     with app.app_context():
@@ -32,20 +36,28 @@ def _make_app(tmp_path: Path):
 
 
 def _register_and_login(client, email: str, role: str, company_id: str | None = None) -> str:
+    csrf_token = client.get("/api/v1/auth/csrf").get_json()["csrf_token"]
+    csrf_headers = {"X-CSRF-Token": csrf_token}
     reg_resp = client.post(
         "/api/v1/auth/register",
         json={
             "full_name": f"{role} User",
             "email": email,
             "password": "StrongPassword123!",
-            "role": role,
-            "company_id": company_id,
         },
+        headers=csrf_headers,
     )
     assert reg_resp.status_code == 201
+    with client.application.app_context():
+        user = db.session.query(User).filter_by(email=email).one()
+        db.session.query(UserRole).filter_by(user_id=user.id).delete()
+        selected_role = db.session.query(Role).filter_by(name=role).one()
+        db.session.add(UserRole(user_id=user.id, role_id=selected_role.id, company_id=company_id))
+        db.session.commit()
     login_resp = client.post(
         "/api/v1/auth/login",
         json={"email": email, "password": "StrongPassword123!"},
+        headers=csrf_headers,
     )
     assert login_resp.status_code == 200
     return str(login_resp.get_json()["access_token"])
@@ -90,6 +102,52 @@ def _build_docx_bytes() -> bytes:
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
+
+
+def test_questionnaire_import_prefers_question_text_over_question_code(tmp_path: Path):
+    app = _make_app(tmp_path)
+    client = app.test_client()
+    token = _register_and_login(client, "questionnaire-import@esg.local", "Administrator")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    company = client.post(
+        "/api/v1/companies",
+        headers=headers,
+        json={
+            "name": "Questionnaire Import Test",
+            "industry": "Manufacturing",
+            "location": "India",
+            "reporting_period": "FY 2025",
+            "frameworks": ["BRSR"],
+        },
+    )
+    company_id = company.get_json()["id"]
+    csv_bytes = (
+        b"question_code,category,question_text\n"
+        b'ESG-ENV-01,Environmental,"What was the reported energy intensity?"\n'
+    )
+
+    imported = client.post(
+        "/api/v1/questionnaires/import",
+        headers=headers,
+        data={
+            "company_id": company_id,
+            "reporting_year": "2025",
+            "file": (io.BytesIO(csv_bytes), "public_report_questions.csv"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert imported.status_code == 201
+
+    questionnaire_id = imported.get_json()["id"]
+    questions = client.get(
+        f"/api/v1/questionnaires/{questionnaire_id}/questions",
+        headers=headers,
+    )
+    item = questions.get_json()["items"][0]
+    assert item["question_code"] == "ESG-ENV-01"
+    assert item["question_text"] == "What was the reported energy intensity?"
+    assert item["category"] == "Environmental"
 
 
 def test_auth_rbac_and_companies_facilities(tmp_path: Path):
@@ -143,6 +201,81 @@ def test_auth_rbac_and_companies_facilities(tmp_path: Path):
         },
     )
     assert f_resp.status_code == 201
+
+
+def test_cookie_sessions_require_csrf_and_rotate_refresh_tokens(tmp_path: Path):
+    app = _make_app(tmp_path)
+    client = app.test_client()
+    csrf_less = app.test_client()
+    assert (
+        csrf_less.post(
+            "/api/v1/auth/login",
+            json={"email": "nobody@esg.local", "password": "StrongPassword123!"},
+        ).status_code
+        == 403
+    )
+    csrf_token = client.get("/api/v1/auth/csrf").get_json()["csrf_token"]
+    csrf_headers = {"X-CSRF-Token": csrf_token}
+    assert (
+        client.post(
+            "/api/v1/auth/register",
+            json={
+                "full_name": "Privilege Attempt",
+                "email": "privilege@esg.local",
+                "password": "StrongPassword123!",
+                "role": "Administrator",
+                "company_id": "untrusted-company",
+            },
+            headers=csrf_headers,
+        ).status_code
+        == 422
+    )
+
+    registration = client.post(
+        "/api/v1/auth/register",
+        json={
+            "full_name": "Least Privilege",
+            "email": "least-privilege@esg.local",
+            "password": "StrongPassword123!",
+        },
+        headers=csrf_headers,
+    )
+    assert registration.status_code == 201
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "least-privilege@esg.local", "password": "StrongPassword123!"},
+        headers=csrf_headers,
+    )
+    assert login.status_code == 200
+    assert "HttpOnly" in login.headers.get("Set-Cookie", "")
+    access_token = login.get_json()["access_token"]
+    assert client.get("/api/v1/auth/me").get_json()["role"] == "Viewer"
+
+    original_refresh = next(
+        cookie.split(";", 1)[0].split("=", 1)[1]
+        for cookie in login.headers.getlist("Set-Cookie")
+        if cookie.startswith("esg_refresh=")
+    )
+    refreshed = client.post("/api/v1/auth/refresh", headers=csrf_headers)
+    assert refreshed.status_code == 200
+    assert client.get("/api/v1/auth/me").status_code == 200
+
+    replay_client = app.test_client()
+    replay_client.set_cookie("esg_refresh", original_refresh, path="/api/v1/auth")
+    replay_client.set_cookie("esg_csrf", csrf_token, path="/")
+    replay = replay_client.post("/api/v1/auth/refresh", headers=csrf_headers)
+    assert replay.status_code == 401
+
+    assert client.post("/api/v1/auth/logout", headers=csrf_headers).status_code == 200
+    assert (
+        client.get(
+            "/api/v1/auth/me", headers={"Authorization": f"Bearer {access_token}"}
+        ).status_code
+        == 401
+    )
+    with app.app_context():
+        event_types = {event.event_type for event in db.session.query(SecurityAuditEvent).all()}
+        assert {"auth.login", "auth.refresh", "auth.logout"}.issubset(event_types)
 
 
 def test_documents_rag_questionnaires_carbon_compliance_conflicts_reports(tmp_path: Path):
@@ -277,6 +410,15 @@ def test_documents_rag_questionnaires_carbon_compliance_conflicts_reports(tmp_pa
     ok_approve = client.post(f"/api/v1/answers/{first_ans['id']}/approve", headers=headers)
     assert ok_approve.status_code == 200
     assert ok_approve.get_json()["status"] == "Approved"
+    audit_items = client.get(f"/api/v1/audit?company_id={company_id}", headers=headers).get_json()
+    autofill_audit = [item for item in audit_items if item["agent_task"] == "QuestionnaireAutoFill"]
+    review_audit = [item for item in audit_items if item["agent_task"] == "HumanReview"]
+    assert autofill_audit
+    assert any(
+        item["source_document"] != "—" and item["evidence_ref"] != "—" for item in autofill_audit
+    )
+    assert review_audit[0]["reviewer_name"]
+    assert review_audit[0]["approval_history"][0]["decision"] == "Approve"
 
     # 6. Deterministic Carbon Calculation
     factors = client.get("/api/v1/calculations/emission-factors", headers=headers).get_json()
@@ -296,12 +438,62 @@ def test_documents_rag_questionnaires_carbon_compliance_conflicts_reports(tmp_pa
     )
     assert calc_resp.status_code == 201
     assert calc_resp.get_json()["result_tco2e"] == 0.716
+    for invalid_calculation in (
+        {"scope": "Scope 1", "reporting_year": 2025, "activity_data": 1000},
+        {"scope": "Scope 2 Market-Based", "reporting_year": 2025, "activity_data": 1000},
+        {"scope": "Scope 2 Location-Based", "reporting_year": 2020, "activity_data": 1000},
+        {"scope": "Scope 2 Location-Based", "reporting_year": 0, "activity_data": 1000},
+        {"scope": "Scope 2 Location-Based", "reporting_year": 2025, "activity_data": "NaN"},
+        {"scope": "Scope 2 Location-Based", "reporting_year": 2025, "activity_data": True},
+    ):
+        response = client.post(
+            "/api/v1/calculations/run",
+            headers=headers,
+            json={
+                "company_id": company_id,
+                "category": "Purchased Electricity",
+                "activity_unit": "kWh",
+                "emission_factor_id": cea_factor["id"],
+                **invalid_calculation,
+            },
+        )
+        assert response.status_code == 400
 
     # 7. Compliance Engine (missing info != non-compliance)
     comp_resp = client.get(f"/api/v1/compliance?company_id={company_id}&year=2025", headers=headers)
     assert comp_resp.status_code == 200
     comp_items = comp_resp.get_json()
     assert all(item["status"] != "Potential Non-Compliance" for item in comp_items)
+    missing_rationale = client.put(
+        f"/api/v1/compliance/{comp_items[0]['id']}/assessment",
+        headers=headers,
+        json={"applicable": False, "material": True},
+    )
+    assert missing_rationale.status_code == 400
+    no_applicability = client.put(
+        f"/api/v1/compliance/{comp_items[0]['id']}/assessment",
+        headers=headers,
+        json={"applicable": False, "material": True, "rationale": "Outside operating boundary"},
+    )
+    assert no_applicability.status_code == 200
+    non_material = client.put(
+        f"/api/v1/compliance/{comp_items[1]['id']}/assessment",
+        headers=headers,
+        json={"applicable": True, "material": False, "rationale": "Below defined threshold"},
+    )
+    assert non_material.status_code == 200
+    assessed = client.get(
+        f"/api/v1/compliance?company_id={company_id}&year=2025", headers=headers
+    ).get_json()
+    assert "Not Applicable" in {item["status"] for item in assessed}
+    assert "Not Material" in {item["status"] for item in assessed}
+    compliance_audit = client.get(
+        f"/api/v1/audit?company_id={company_id}", headers=headers
+    ).get_json()
+    assert any(
+        item["agent_task"] == "ComplianceAssessment" and item["reviewer_name"]
+        for item in compliance_audit
+    )
 
     # 8. Conflict Detection & Resolution
     pdf_conflict = _build_pdf_bytes("Scope 1 Emissions: 195.0 tCO2e.")
@@ -316,9 +508,26 @@ def test_documents_rag_questionnaires_carbon_compliance_conflicts_reports(tmp_pa
         content_type="multipart/form-data",
     )
     with app.app_context():
+        metrics = (
+            db.session.query(ExtractedMetric)
+            .filter_by(company_id=company_id, reporting_year=2025, metric_name="Scope 1 Emissions")
+            .all()
+        )
+        metrics[0].normalized_unit = "kgCO2e"
+        metrics[0].data_quality = "Estimated"
+        db.session.commit()
         detect_metric_conflicts(company_id, 2025)
     conflicts = client.get(f"/api/v1/conflicts?company_id={company_id}", headers=headers).get_json()
     assert len(conflicts) >= 1
+    assert any(
+        "Normalized unit mismatch" in conflict["difference_summary"] for conflict in conflicts
+    )
+    bad_resolution = client.post(
+        f"/api/v1/conflicts/{conflicts[0]['id']}/resolve",
+        headers=headers,
+        json={"action": "Unknown", "explanation": "Investigated."},
+    )
+    assert bad_resolution.status_code == 400
     res_conf = client.post(
         f"/api/v1/conflicts/{conflicts[0]['id']}/resolve",
         headers=headers,
@@ -388,6 +597,8 @@ def test_12_agents_and_langgraph_recoverable_failure_and_resume(tmp_path: Path):
             cp["step_name"] for cp in failed_wf.checkpoints_json if cp["status"] == "completed"
         ]
         assert completed_before == ["planner", "document_extraction", "esg_mapping", "rag"]
+        assert failed_wf.tool_calls == 0
+        assert failed_wf.token_usage is None
 
         resumed_wf = resume_workflow_run(failed_wf.id, reporting_year=2025)
         assert resumed_wf.status == "completed"
@@ -396,6 +607,19 @@ def test_12_agents_and_langgraph_recoverable_failure_and_resume(tmp_path: Path):
             cp["step_name"] for cp in resumed_wf.checkpoints_json if cp["status"] == "completed"
         ]
         assert len(completed_after) == 8
+        assert all(
+            checkpoint["duration_ms"] > 0
+            for checkpoint in resumed_wf.checkpoints_json
+            if checkpoint["status"] == "completed"
+        )
+        workflow_id = resumed_wf.id
+
+    stream_response = client.get(
+        f"/api/v1/workflows/{workflow_id}/stream", headers=headers, buffered=True
+    )
+    assert stream_response.status_code == 200
+    assert "text/event-stream" in stream_response.mimetype
+    assert '"status": "completed"' in stream_response.get_data(as_text=True)
 
 
 def test_ground_truth_accuracy_evaluation_metrics(tmp_path: Path):
@@ -453,3 +677,51 @@ def test_ground_truth_accuracy_evaluation_metrics(tmp_path: Path):
 
     extraction_accuracy = (correct / len(ground_truth)) * 100.0
     assert extraction_accuracy == 100.0
+
+
+def test_document_upload_returns_accepted_while_processing_is_queued(tmp_path: Path, monkeypatch):
+    app = _make_app(tmp_path)
+    app.config["DOCUMENT_PROCESSING_ASYNC"] = True
+    client = app.test_client()
+    token = _register_and_login(client, "async@esg.local", "Administrator")
+    headers = {"Authorization": f"Bearer {token}"}
+    company_resp = client.post(
+        "/api/v1/companies",
+        headers=headers,
+        json={
+            "name": "Async Upload Corp",
+            "industry": "Manufacturing",
+            "location": "Chennai",
+            "reporting_period": "FY 2025",
+            "frameworks": ["GHG Protocol"],
+        },
+    )
+    company_id = company_resp.get_json()["id"]
+
+    class QueuedExecutor:
+        def submit(self, target):
+            return None
+
+    monkeypatch.setattr("app.services.document_service._DOCUMENT_PROCESSOR", QueuedExecutor())
+    response = client.post(
+        "/api/v1/documents/upload",
+        headers=headers,
+        data={
+            "company_id": company_id,
+            "reporting_year": "2025",
+            "file": (
+                io.BytesIO(_build_pdf_bytes("Scope 1 emissions: 10 tCO2e.")),
+                "report.pdf",
+            ),
+        },
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 202
+    result = response.get_json()
+    assert result["status"] == "processing"
+    assert result["progress_pct"] == 5
+    with app.app_context():
+        stored_doc = db.session.get(Document, result["id"])
+        assert stored_doc is not None
+        assert stored_doc.status == "processing"

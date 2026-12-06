@@ -1,27 +1,45 @@
+import { useQuery } from '@tanstack/react-query';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { WorkspaceContext, type WorkspaceContextValue } from '@/contexts/contextStores';
+import { useAuth } from '@/hooks/useAuth';
+import { companiesService } from '@/services/esgServices';
 import type { CompanyOption, ThemeMode, WorkflowBadgeStatus } from '@/types/navigation';
 
-const DEMO_COMPANIES: CompanyOption[] = [
-  {
-    id: 'demo-apex-mfg',
-    name: 'Apex Manufacturing Ltd. (Demo Workspace)',
-    industry: 'Industrial Manufacturing',
-    isDemo: true,
-  },
-  {
-    id: 'demo-veridian-energy',
-    name: 'Veridian Materials Corp. (Demo Workspace)',
-    industry: 'Specialty Chemicals',
-    isDemo: true,
-  },
-];
-
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
-  const [companies] = useState<CompanyOption[]>(DEMO_COMPANIES);
-  const [selectedCompanyId, setSelectedCompanyId] = useState<string>(
-    DEMO_COMPANIES[0]?.id ?? ''
+  const { isAuthenticated } = useAuth();
+  const [preferredCompanyId, setPreferredCompanyId] = useState(
+    () => window.localStorage.getItem('esg_selected_company_id') ?? ''
   );
+  const companiesQuery = useQuery({
+    queryKey: ['companies'],
+    queryFn: companiesService.list,
+    enabled: isAuthenticated,
+    retry: false,
+  });
+  const { refetch: refetchCompanies } = companiesQuery;
+  const companies = useMemo<CompanyOption[]>(
+    () =>
+      (companiesQuery.data ?? []).map((company) => ({
+        id: company.id,
+        name: company.name,
+        industry: company.industry,
+      })),
+    [companiesQuery.data]
+  );
+  const selectedCompanyId = companies.some((company) => company.id === preferredCompanyId)
+    ? preferredCompanyId
+    : (companies[0]?.id ?? '');
+  const setSelectedCompanyId = useCallback((id: string) => {
+    setPreferredCompanyId(id);
+    if (id) {
+      window.localStorage.setItem('esg_selected_company_id', id);
+    } else {
+      window.localStorage.removeItem('esg_selected_company_id');
+    }
+  }, []);
+  const refreshCompanies = useCallback(() => {
+    void refetchCompanies();
+  }, [refetchCompanies]);
   const [reportingYear, setReportingYear] = useState<number>(2025);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState<boolean>(false);
@@ -41,6 +59,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const value = useMemo<WorkspaceContextValue>(
     () => ({
       companies,
+      companiesLoading: companiesQuery.isLoading,
+      companiesError: companiesQuery.isError,
+      refreshCompanies,
       selectedCompanyId,
       selectedCompany,
       setSelectedCompanyId,
@@ -59,8 +80,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }),
     [
       companies,
+      companiesQuery.isLoading,
+      companiesQuery.isError,
+      refreshCompanies,
       selectedCompanyId,
       selectedCompany,
+      setSelectedCompanyId,
       reportingYear,
       sidebarCollapsed,
       toggleSidebarCollapsed,

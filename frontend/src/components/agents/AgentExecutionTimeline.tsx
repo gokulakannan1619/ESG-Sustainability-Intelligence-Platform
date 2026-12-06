@@ -28,7 +28,12 @@ export function AgentExecutionTimeline({ checkpoints }: AgentExecutionTimelinePr
             )}
             <span className="font-medium text-text-main">{cp.step_name}</span>
           </div>
-          <span className="text-text-secondary">{cp.created_at}</span>
+          <span className="text-right text-text-secondary">
+            {cp.duration_ms != null ? `${cp.duration_ms} ms · ` : ''}
+            {cp.tokens_used != null ? `${cp.tokens_used} tokens · ` : ''}
+            {cp.retry_number ? `${cp.retry_number} retries · ` : ''}
+            {cp.created_at}
+          </span>
         </li>
       ))}
     </ol>

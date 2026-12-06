@@ -34,6 +34,7 @@ export function QuestionnaireReviewPage() {
   const questionnairesQuery = useQuery({
     queryKey: ['questionnaires', selectedCompanyId],
     queryFn: () => questionnairesService.list(selectedCompanyId),
+    enabled: Boolean(selectedCompanyId),
     retry: false,
   });
 

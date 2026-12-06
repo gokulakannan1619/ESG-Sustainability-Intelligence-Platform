@@ -15,7 +15,9 @@ export function WorkflowsPage() {
   const { data = [], isLoading, isError, refetch } = useQuery({
     queryKey: ['workflows', selectedCompanyId],
     queryFn: () => aiOperationsService.listWorkflows(selectedCompanyId),
-    refetchInterval: 10_000,
+    enabled: Boolean(selectedCompanyId),
+    refetchInterval: (query) =>
+      query.state.data?.some((workflow) => workflow.status === 'running') ? 1_500 : 10_000,
     retry: false,
   });
 

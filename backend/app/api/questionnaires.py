@@ -88,7 +88,8 @@ def reject(answer_id: str):
 def edit_answer(answer_id: str):
     body = request.get_json(silent=True) or {}
     text = str(body.get("answer_text", ""))
-    return jsonify(review_answer(answer_id, "edit", updated_text=text)), 200
+    result = review_answer(answer_id, "edit", reviewer_id=g.current_user_id, updated_text=text)
+    return jsonify(result), 200
 
 
 @questionnaires_bp.post("/answers/<answer_id>/reevaluate")

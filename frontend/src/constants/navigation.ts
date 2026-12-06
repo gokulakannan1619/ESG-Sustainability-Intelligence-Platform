@@ -95,6 +95,15 @@ export const NAV_ITEMS: NavItem[] = [
     description: 'Explore normalized Environmental, Social, and Governance metrics with historical comparisons.',
   },
   {
+    id: 'dataset-explorer',
+    screenNumber: '08A',
+    label: 'CSV Data Explorer',
+    path: '/datasets',
+    icon: Database,
+    group: 'data',
+    description: 'Browse all local CSV datasets with search, pagination, and automatic refresh.',
+  },
+  {
     id: 'evidence-explorer',
     screenNumber: '08B',
     label: 'Evidence Explorer',

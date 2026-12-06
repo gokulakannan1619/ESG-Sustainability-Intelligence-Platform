@@ -16,6 +16,7 @@ export function EvidenceViewerPage() {
   const docsQuery = useQuery({
     queryKey: ['documents', selectedCompanyId],
     queryFn: () => documentsService.list(selectedCompanyId),
+    enabled: Boolean(selectedCompanyId),
     retry: false,
   });
 

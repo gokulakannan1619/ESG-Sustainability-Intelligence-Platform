@@ -47,6 +47,7 @@ export function ConflictsPage() {
   const { data = [], isLoading, isError, refetch } = useQuery({
     queryKey: ['conflicts', selectedCompanyId],
     queryFn: () => complianceConflictsService.listConflicts(selectedCompanyId),
+    enabled: Boolean(selectedCompanyId),
     retry: false,
   });
 

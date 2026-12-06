@@ -38,6 +38,7 @@ export function FacilitiesPage() {
   const { data = [], isLoading, isError, refetch } = useQuery({
     queryKey: ['facilities', selectedCompanyId],
     queryFn: () => facilitiesService.list(selectedCompanyId),
+    enabled: Boolean(selectedCompanyId),
     retry: false,
   });
 

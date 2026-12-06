@@ -16,10 +16,20 @@ export function DocumentsPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
 
-  const { data = [], isLoading, isError, refetch } = useQuery({
+  const {
+    data = [],
+    isLoading,
+    isError,
+    refetch,
+  } = useQuery({
     queryKey: ['documents', selectedCompanyId, statusFilter],
     queryFn: () => documentsService.list(selectedCompanyId, statusFilter),
+    enabled: Boolean(selectedCompanyId),
     retry: false,
+    refetchInterval: (query) =>
+      query.state.data?.some((doc) => doc.status === 'uploaded' || doc.status === 'processing')
+        ? 2_000
+        : false,
   });
 
   const uploadMutation = useMutation({

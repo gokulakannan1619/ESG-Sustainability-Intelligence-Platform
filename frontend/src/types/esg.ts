@@ -20,6 +20,7 @@ export type ComplianceStatus =
   | 'Partially Disclosed'
   | 'Missing Information'
   | 'Not Applicable'
+  | 'Not Material'
   | 'Requires Review'
   | 'Potential Non-Compliance';
 
@@ -34,6 +35,25 @@ export interface PaginatedResponse<T> {
   total: number;
   page: number;
   page_size: number;
+}
+
+export interface CsvDataset {
+  id: string;
+  filename: string;
+  row_count: number;
+  columns: string[];
+  size_bytes: number;
+  modified_at: string;
+}
+
+export interface CsvDatasetPage {
+  dataset_id: string;
+  columns: string[];
+  items: Array<Record<string, string>>;
+  page: number;
+  page_size: number;
+  total: number;
+  modified_at: string;
 }
 
 export interface Company {
@@ -156,6 +176,7 @@ export interface EmissionFactor {
   source: string;
   version: string;
   effective_from: string;
+  effective_to?: string | null;
 }
 
 export interface CalculationRecord {
@@ -235,6 +256,9 @@ export interface WorkflowCheckpoint {
   step_name: string;
   status: 'completed' | 'failed' | 'pending';
   created_at: string;
+  duration_ms?: number | null;
+  tokens_used?: number | null;
+  retry_number?: number;
 }
 
 export interface WorkflowRun {
@@ -295,6 +319,12 @@ export interface AuditLineageRecord {
   reviewer_name?: string | null;
   final_answer_summary: string;
   updated_at: string;
+  approval_history: Array<{
+    decision: string;
+    reason: string | null;
+    reviewer_name: string | null;
+    created_at: string;
+  }>;
 }
 
 export interface UserAccount {

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileSpreadsheet, Plus, Upload } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   BackendNotice,
   Button,
@@ -18,7 +18,14 @@ import { useWorkspace } from '@/hooks/useWorkspace';
 import { questionnairesService } from '@/services/esgServices';
 
 export function QuestionnairesPage() {
-  const { selectedCompanyId, reportingYear } = useWorkspace();
+  const {
+    companies,
+    companiesError,
+    companiesLoading,
+    refreshCompanies,
+    selectedCompanyId,
+    reportingYear,
+  } = useWorkspace();
   const { notify } = useToast();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -28,9 +35,15 @@ export function QuestionnairesPage() {
   const [newTitle, setNewTitle] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
 
-  const { data = [], isLoading, isError, refetch } = useQuery({
+  const {
+    data = [],
+    isLoading,
+    isError,
+    refetch,
+  } = useQuery({
     queryKey: ['questionnaires', selectedCompanyId],
     queryFn: () => questionnairesService.list(selectedCompanyId),
+    enabled: Boolean(selectedCompanyId),
     retry: false,
   });
 
@@ -104,6 +117,7 @@ export function QuestionnairesPage() {
                 type="file"
                 accept=".csv,.xlsx,.xls"
                 className="hidden"
+                disabled={!selectedCompanyId || importMutation.isPending}
                 onChange={(e) => {
                   const file = e.target.files?.[0];
                   if (file) importMutation.mutate(file);
@@ -114,7 +128,11 @@ export function QuestionnairesPage() {
                 Import CSV / Excel
               </span>
             </label>
-            <Button icon={<Plus className="h-4 w-4" />} onClick={() => setCreateOpen((p) => !p)}>
+            <Button
+              icon={<Plus className="h-4 w-4" />}
+              disabled={!selectedCompanyId}
+              onClick={() => setCreateOpen((p) => !p)}
+            >
               New Questionnaire
             </Button>
           </>
@@ -122,6 +140,20 @@ export function QuestionnairesPage() {
       />
 
       {isError ? <BackendNotice onRetry={() => void refetch()} /> : null}
+      {companiesError ? (
+        <BackendNotice
+          message="Unable to load companies from the backend. Retry before importing a questionnaire."
+          onRetry={refreshCompanies}
+        />
+      ) : null}
+      {!companiesLoading && !companiesError && companies.length === 0 ? (
+        <p role="status" className="text-sm text-text-secondary">
+          Create a company before importing a questionnaire.{' '}
+          <Link to="/companies" className="font-medium text-primary hover:underline">
+            Open Company Management
+          </Link>
+        </p>
+      ) : null}
 
       {createOpen ? (
         <Card>
@@ -139,7 +171,7 @@ export function QuestionnairesPage() {
               className="h-9 flex-1 min-w-[240px] rounded-lg border border-border px-3 text-sm"
             />
             <Button
-              disabled={!newTitle.trim()}
+              disabled={!newTitle.trim() || !selectedCompanyId}
               loading={createMutation.isPending}
               onClick={() => createMutation.mutate()}
             >
