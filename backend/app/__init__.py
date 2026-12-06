@@ -18,7 +18,9 @@ from app.api.documents import documents_bp
 from app.api.evidence import evidence_bp
 from app.api.health import health_bp
 from app.api.operations import operations_bp
+from app.api.quality import quality_bp
 from app.api.questionnaires import questionnaires_bp
+from app.api.web_research import web_research_bp
 from app.config.settings import load_flask_config
 from app.exceptions.handlers import register_exception_handlers
 from app.extensions import cors, db, limiter, migrate
@@ -95,6 +97,8 @@ def create_app(config_overrides: dict[str, object] | None = None) -> Flask:
         calculations_bp,
         compliance_conflicts_bp,
         operations_bp,
+        quality_bp,
+        web_research_bp,
     ):
         app.register_blueprint(bp)
 

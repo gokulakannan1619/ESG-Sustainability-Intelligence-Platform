@@ -15,11 +15,16 @@ from app.exceptions.handlers import AppError, NotFoundError
 from app.extensions import db
 from app.models.agents import AgentLog, WorkflowRun
 from app.models.identity import Company
+from app.services.web_research_service import store_scraped_results
 
 PIPELINE_STEPS = [
+    "orchestrator",
     "planner",
+    "web_search",
+    "web_scraping",
     "document_extraction",
     "esg_mapping",
+    "research",
     "rag",
     "calculation",
     "compliance",
@@ -33,8 +38,10 @@ class ESGWorkflowState(TypedDict, total=False):
     company_id: str
     objective: str
     reporting_year: int
+    report_format: str
     completed_steps: list[str]
     step_outputs: dict[str, Any]
+    source_urls: list[str]
     fail_on_step: str | None
     failed_step: str | None
     error_message: str | None
@@ -97,40 +104,134 @@ def _make_node(step_name: str):
             _persist_checkpoint(wf_id, step_name, "failed", error_msg=err)
             return {**state, "failed_step": step_name, "error_message": err}
 
-        agent_input = AgentInput(
-            workflow_id=wf_id,
-            company_id=state["company_id"],
-            objective=state["objective"],
-            reporting_year=state.get("reporting_year", 2025),
-        )
-        output = AGENT_EXECUTOR.run_agent(step_name, agent_input, max_retries=1)
-        if not output.success:
-            _persist_checkpoint(
-                wf_id,
-                step_name,
-                "failed",
-                error_msg=output.error,
-                duration_ms=output.duration_ms,
-                tokens_used=output.tokens_used,
-                retry_number=output.retry_number,
-            )
-            return {
-                **state,
-                "failed_step": step_name,
-                "error_message": output.error or "Agent execution failed",
+        payload: dict[str, Any] = {}
+        if step_name == "planner":
+            payload = {"source_urls": state.get("source_urls", [])}
+        elif step_name == "web_search":
+            company = db.session.get(Company, state["company_id"])
+            company_name = company.name if company else ""
+            payload = {
+                "query": (
+                    f"{company_name} {state['objective']} "
+                    f"FY{state.get('reporting_year', 2025)} sustainability ESG disclosure"
+                ).strip(),
+                "company_name": company_name,
+                "max_results": 5,
+                "urls": state.get("source_urls", []),
             }
+        elif step_name == "report_generation":
+            payload = {"format": state.get("report_format", "PDF")}
+
+        if step_name != "web_scraping":
+            agent_input = AgentInput(
+                workflow_id=wf_id,
+                company_id=state["company_id"],
+                objective=state["objective"],
+                reporting_year=state.get("reporting_year", 2025),
+                payload=payload,
+            )
+            output = AGENT_EXECUTOR.run_agent(step_name, agent_input, max_retries=1)
+            if not output.success:
+                _persist_checkpoint(
+                    wf_id,
+                    step_name,
+                    "failed",
+                    error_msg=output.error,
+                    duration_ms=output.duration_ms,
+                    tokens_used=output.tokens_used,
+                    retry_number=output.retry_number,
+                )
+                return {
+                    **state,
+                    "failed_step": step_name,
+                    "error_message": output.error or "Agent execution failed",
+                }
+            output_data = output.data
+            duration_ms = output.duration_ms
+            tokens_used = output.tokens_used
+            retry_number = output.retry_number
+        else:
+            search_output = state.get("step_outputs", {}).get("web_search", {})
+            discovered = [
+                item.get("url")
+                for item in search_output.get("discovered_urls", [])
+                if isinstance(item, dict) and isinstance(item.get("url"), str)
+            ]
+            source_urls = list(dict.fromkeys([*state.get("source_urls", []), *discovered]))
+            scrape_inputs = source_urls or [""]
+            scrape_results: list[dict[str, Any]] = []
+            durations: list[int] = []
+            for source_url in scrape_inputs:
+                agent_input = AgentInput(
+                    workflow_id=wf_id,
+                    company_id=state["company_id"],
+                    objective=state["objective"],
+                    reporting_year=state.get("reporting_year", 2025),
+                    payload={"url": source_url, "max_pages": 3} if source_url else {},
+                )
+                output = AGENT_EXECUTOR.run_agent(step_name, agent_input, max_retries=1)
+                if not output.success:
+                    _persist_checkpoint(
+                        wf_id,
+                        step_name,
+                        "failed",
+                        error_msg=output.error,
+                        duration_ms=output.duration_ms,
+                        tokens_used=output.tokens_used,
+                        retry_number=output.retry_number,
+                    )
+                    return {
+                        **state,
+                        "failed_step": step_name,
+                        "error_message": output.error or "Agent execution failed",
+                    }
+                durations.append(output.duration_ms)
+                if output.data.get("url"):
+                    scrape_results.append(output.data)
+
+            stored = (
+                store_scraped_results(
+                    state["company_id"],
+                    state.get("reporting_year", 2025),
+                    scrape_results,
+                )
+                if scrape_results
+                else {"stored_evidence_count": 0, "duplicate_evidence_count": 0}
+            )
+            output_data = {
+                "summary": (
+                    f"Scraped {len(scrape_results)} public source page(s); "
+                    f"stored {stored['stored_evidence_count']} evidence block(s)"
+                ),
+                **stored,
+            }
+            duration_ms = sum(durations) or 1
+            tokens_used = None
+            retry_number = 0
 
         _persist_checkpoint(
             wf_id,
             step_name,
             "completed",
-            duration_ms=output.duration_ms,
-            tokens_used=output.tokens_used,
-            retry_number=output.retry_number,
+            duration_ms=duration_ms,
+            tokens_used=tokens_used,
+            retry_number=retry_number,
         )
+        if step_name == "web_search":
+            wf = db.session.get(WorkflowRun, wf_id)
+            if wf:
+                wf.input_payload_json = {
+                    **(wf.input_payload_json or {}),
+                    "discovered_urls": [
+                        item["url"]
+                        for item in output_data.get("discovered_urls", [])
+                        if isinstance(item, dict) and isinstance(item.get("url"), str)
+                    ],
+                }
+                db.session.commit()
         completed.append(step_name)
         outputs = dict(state.get("step_outputs", {}))
-        outputs[step_name] = output.data
+        outputs[step_name] = output_data
         return {**state, "completed_steps": completed, "step_outputs": outputs}
 
     return node
@@ -155,6 +256,8 @@ def start_workflow_run(
     company_id: str,
     objective: str,
     reporting_year: int = 2025,
+    source_urls: list[str] | None = None,
+    report_format: str = "PDF",
     fail_on_step: str | None = None,
     run_async: bool = False,
     flask_app: Flask | None = None,
@@ -167,6 +270,11 @@ def start_workflow_run(
         company_id=company_id,
         objective=objective,
         status="running",
+        input_payload_json={
+            "source_urls": source_urls or [],
+            "report_format": report_format,
+            "discovered_urls": [],
+        },
         agent_sequence_json=list(PIPELINE_STEPS),
         checkpoints_json=[],
     )
@@ -183,8 +291,10 @@ def start_workflow_run(
             "company_id": company_id,
             "objective": objective,
             "reporting_year": reporting_year,
+            "report_format": report_format,
             "completed_steps": [],
             "step_outputs": {},
+            "source_urls": source_urls or [],
             "fail_on_step": fail_on_step,
         }
         final_state = ESG_WORKFLOW_GRAPH.invoke(initial_state)
@@ -235,6 +345,17 @@ def resume_workflow_run(workflow_id: str, reporting_year: int = 2025) -> Workflo
     db.session.commit()
 
     start = time.perf_counter()
+    input_payload = wf.input_payload_json or {}
+    raw_discovered_urls = input_payload.get("discovered_urls", [])
+    discovered_urls = raw_discovered_urls if isinstance(raw_discovered_urls, list) else []
+    raw_source_urls = input_payload.get("source_urls", [])
+    source_urls = (
+        [url for url in raw_source_urls if isinstance(url, str)]
+        if isinstance(raw_source_urls, list)
+        else []
+    )
+    raw_report_format = input_payload.get("report_format", "PDF")
+    report_format = raw_report_format if isinstance(raw_report_format, str) else "PDF"
     final_state = ESG_WORKFLOW_GRAPH.invoke(
         {
             "workflow_id": wf.id,
@@ -242,7 +363,11 @@ def resume_workflow_run(workflow_id: str, reporting_year: int = 2025) -> Workflo
             "objective": wf.objective,
             "reporting_year": reporting_year,
             "completed_steps": completed_steps,
-            "step_outputs": {},
+            "step_outputs": {
+                "web_search": {"discovered_urls": [{"url": url} for url in discovered_urls]}
+            },
+            "source_urls": source_urls,
+            "report_format": report_format,
             "fail_on_step": None,
         }
     )

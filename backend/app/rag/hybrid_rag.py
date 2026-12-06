@@ -153,7 +153,8 @@ class HybridRAGEngine:
         scored: list[tuple[float, dict[str, Any]]] = []
         for idx, item in enumerate(candidates):
             bm25_rank = bm25_rank_by_idx.get(idx, len(candidates) + 1)
-            vec_rank = vector_rank_by_chunk.get(str(item.get("chunk_id", "")), len(candidates) + 1)
+            vector_id = item.get("chunk_id") or item.get("id", "")
+            vec_rank = vector_rank_by_chunk.get(str(vector_id), len(candidates) + 1)
             rrf_score = (1.0 / (k_rrf + bm25_rank)) + (1.0 / (k_rrf + vec_rank))
             enriched = dict(item)
             enriched["relevance_score"] = round(rrf_score, 6)

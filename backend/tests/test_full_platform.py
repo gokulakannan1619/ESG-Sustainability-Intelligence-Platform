@@ -9,9 +9,12 @@ from docx import Document as DocxDocument
 
 from app import create_app
 from app.agents import AGENT_REGISTRY
+from app.agents.base import AgentInput
+from app.agents.planner import PlannerAgent
 from app.extensions import db
-from app.models.documents import Document, ExtractedMetric
+from app.models.documents import Document, Evidence, ExtractedMetric
 from app.models.identity import Role, User, UserRole
+from app.models.questionnaires import Answer, Question, Questionnaire
 from app.models.security import SecurityAuditEvent
 from app.services.conflict_service import detect_metric_conflicts
 from app.workflows.langgraph_runner import resume_workflow_run, start_workflow_run
@@ -558,7 +561,7 @@ def test_documents_rag_questionnaires_carbon_compliance_conflicts_reports(tmp_pa
     assert len(dl_xlsx.data) > 500
 
 
-def test_12_agents_and_langgraph_recoverable_failure_and_resume(tmp_path: Path):
+def test_12_agents_and_langgraph_recoverable_failure_and_resume(tmp_path: Path, monkeypatch):
     app = _make_app(tmp_path)
     client = app.test_client()
     token = _register_and_login(client, "ops@esg.local", "Administrator")
@@ -583,20 +586,63 @@ def test_12_agents_and_langgraph_recoverable_failure_and_resume(tmp_path: Path):
     )
     company_id = c_resp.get_json()["id"]
 
+    def fake_scrape(self, agent_input):
+        source_url = agent_input.payload["url"]
+        return {
+            "summary": "Extracted one live-source evidence block",
+            "url": source_url,
+            "retrieved_at": "2026-12-06T15:00:00+00:00",
+            "text_blocks": ["The company reports renewable electricity use."],
+            "pages": [
+                {
+                    "url": source_url,
+                    "text_blocks": ["The company reports renewable electricity use."],
+                }
+            ],
+        }
+
+    monkeypatch.setattr("app.agents.web_scraping.WebScrapingAgent.execute", fake_scrape)
+
+    def fake_search(self, agent_input):
+        return {
+            "summary": "No additional test sources discovered",
+            "search_available": True,
+            "search_provider": "test",
+            "candidate_urls": agent_input.payload.get("urls", []),
+            "discovered_urls": [],
+        }
+
+    monkeypatch.setattr("app.agents.web_search.WebSearchAgent.execute", fake_search)
+
     # Trigger real recoverable failure at 'calculation' step
     with app.app_context():
         failed_wf = start_workflow_run(
             company_id=company_id,
             objective="Evaluate FY 2025 ESG compliance",
             reporting_year=2025,
+            source_urls=["https://example.com/sustainability"],
             fail_on_step="calculation",
             run_async=False,
         )
         assert failed_wf.status == "failed"
+        assert failed_wf.input_payload_json["source_urls"] == ["https://example.com/sustainability"]
+        assert (
+            db.session.query(Evidence).filter_by(company_id=company_id, source_type="web").count()
+            == 1
+        )
         completed_before = [
             cp["step_name"] for cp in failed_wf.checkpoints_json if cp["status"] == "completed"
         ]
-        assert completed_before == ["planner", "document_extraction", "esg_mapping", "rag"]
+        assert completed_before == [
+            "orchestrator",
+            "planner",
+            "web_search",
+            "web_scraping",
+            "document_extraction",
+            "esg_mapping",
+            "research",
+            "rag",
+        ]
         assert failed_wf.tool_calls == 0
         assert failed_wf.token_usage is None
 
@@ -606,7 +652,7 @@ def test_12_agents_and_langgraph_recoverable_failure_and_resume(tmp_path: Path):
         completed_after = [
             cp["step_name"] for cp in resumed_wf.checkpoints_json if cp["status"] == "completed"
         ]
-        assert len(completed_after) == 8
+        assert len(completed_after) == 12
         assert all(
             checkpoint["duration_ms"] > 0
             for checkpoint in resumed_wf.checkpoints_json
@@ -622,8 +668,51 @@ def test_12_agents_and_langgraph_recoverable_failure_and_resume(tmp_path: Path):
     assert '"status": "completed"' in stream_response.get_data(as_text=True)
 
 
-def test_ground_truth_accuracy_evaluation_metrics(tmp_path: Path):
-    """Compute actual Extraction Accuracy, Evidence Coverage, and Validation Pass Rate."""
+def test_planner_builds_plan_from_company_year_and_supplied_sources(tmp_path: Path):
+    app = _make_app(tmp_path)
+    client = app.test_client()
+    token = _register_and_login(client, "planner@esg.local", "Administrator")
+    headers = {"Authorization": f"Bearer {token}"}
+    company = client.post(
+        "/api/v1/companies",
+        headers=headers,
+        json={
+            "name": "Planning Test Corp",
+            "industry": "Technology",
+            "location": "Global",
+            "reporting_period": "FY 2025",
+            "frameworks": ["GRI"],
+        },
+    ).get_json()
+
+    with app.app_context():
+        plan_without_source = PlannerAgent().execute(
+            AgentInput(
+                workflow_id="planner-test",
+                company_id=company["id"],
+                objective="Review environmental disclosures",
+                reporting_year=2025,
+            )
+        )
+        plan_with_source = PlannerAgent().execute(
+            AgentInput(
+                workflow_id="planner-test",
+                company_id=company["id"],
+                objective="Review environmental disclosures",
+                reporting_year=2025,
+                payload={"source_urls": ["https://example.com/esg"]},
+            )
+        )
+
+    assert plan_without_source["subtasks"] != plan_with_source["subtasks"]
+    assert "scrape_1_provided_public_source(s)" in plan_with_source["subtasks"]
+    assert plan_with_source["input_inventory"]["company_name"] == "Planning Test Corp"
+    assert plan_with_source["input_inventory"]["frameworks"] == ["GRI"]
+    assert plan_with_source["input_inventory"]["source_urls"] == ["https://example.com/esg"]
+
+
+def test_synthetic_pdf_metric_parser_regression(tmp_path: Path):
+    """Verify deterministic parsing only; this fixture is not a real-world benchmark."""
     app = _make_app(tmp_path)
     client = app.test_client()
     token = _register_and_login(client, "eval@esg.local", "Administrator")
@@ -677,6 +766,198 @@ def test_ground_truth_accuracy_evaluation_metrics(tmp_path: Path):
 
     extraction_accuracy = (correct / len(ground_truth)) * 100.0
     assert extraction_accuracy == 100.0
+
+
+def test_ground_truth_endpoint_persists_measured_scores(tmp_path: Path):
+    app = _make_app(tmp_path)
+    client = app.test_client()
+    token = _register_and_login(client, "quality-eval@esg.local", "Administrator")
+    headers = {"Authorization": f"Bearer {token}"}
+    company = client.post(
+        "/api/v1/companies",
+        headers=headers,
+        json={
+            "name": "Quality Evaluation Test",
+            "industry": "Manufacturing",
+            "location": "Pune",
+            "reporting_period": "FY 2025",
+            "frameworks": ["GRI"],
+        },
+    ).get_json()
+    upload = client.post(
+        "/api/v1/documents/upload",
+        headers=headers,
+        data={
+            "company_id": company["id"],
+            "reporting_year": "2025",
+            "file": (
+                io.BytesIO(_build_pdf_bytes("Scope 1 Emissions: 150 tCO2e.")),
+                "quality-benchmark.pdf",
+            ),
+        },
+        content_type="multipart/form-data",
+    )
+    assert upload.status_code == 201
+    with app.app_context():
+        evidence = db.session.query(Evidence).filter_by(company_id=company["id"]).one()
+        questionnaire = Questionnaire(
+            company_id=company["id"],
+            title="Verified quality labels",
+            reporting_year=2025,
+            total_questions=1,
+        )
+        db.session.add(questionnaire)
+        db.session.flush()
+        question = Question(
+            questionnaire_id=questionnaire.id,
+            question_code="GHG-01",
+            question_text="What are Scope 1 emissions?",
+        )
+        db.session.add(question)
+        db.session.flush()
+        question_id = question.id
+        db.session.add(
+            Answer(
+                question_id=question.id,
+                answer_text="Emissions are 150 tCO2e.",
+                status="Pending Review",
+                reporting_period="FY 2025",
+                evidence_ids_json=[evidence.id],
+            )
+        )
+        db.session.commit()
+
+    response = client.post(
+        "/api/v1/evaluations/ground-truth",
+        headers=headers,
+        json={
+            "company_id": company["id"],
+            "reporting_year": 2025,
+            "expected_metrics": [
+                {
+                    "metric_name": "Scope 1 Emissions",
+                    "normalized_value": 150,
+                    "normalized_unit": "tCO2e",
+                },
+                {
+                    "metric_name": "Scope 1 Emissions",
+                    "normalized_value": 100,
+                    "normalized_unit": "tCO2e",
+                },
+            ],
+            "expected_answers": [
+                {
+                    "question_id": question_id,
+                    "answer": "Emissions are 150 tCO2e.",
+                }
+            ],
+        },
+    )
+
+    assert response.status_code == 201
+    result = response.get_json()
+    assert result["extraction_accuracy_pct"] == 50.0
+    assert result["autofill_accuracy_pct"] == 100.0
+    assert result["evidence_coverage_pct"] == 100.0
+    assert result["validation_pass_rate_pct"] == 50.0
+    assert result["expected_metrics"] == 2
+
+    dashboard = client.get(
+        f"/api/v1/dashboard/summary?company_id={company['id']}&year=2025",
+        headers=headers,
+    )
+    assert dashboard.status_code == 200
+    summary = dashboard.get_json()
+    assert summary["extraction_accuracy_pct"] == 50.0
+    assert summary["autofill_accuracy_pct"] == 100.0
+    assert summary["recent_uploads"][0]["filename"] == "quality-benchmark.pdf"
+    assert summary["pending_approvals"][0]["answer_text"] == "Emissions are 150 tCO2e."
+
+
+def test_public_web_research_persists_source_linked_deduplicated_evidence(
+    tmp_path: Path, monkeypatch
+):
+    app = _make_app(tmp_path)
+    client = app.test_client()
+    token = _register_and_login(client, "web-research@esg.local", "Administrator")
+    headers = {"Authorization": f"Bearer {token}"}
+    company = client.post(
+        "/api/v1/companies",
+        headers=headers,
+        json={
+            "name": "Public Research Test",
+            "industry": "Technology",
+            "location": "Global",
+            "reporting_period": "FY 2025",
+            "frameworks": ["GRI"],
+        },
+    ).get_json()
+
+    class FakeRag:
+        def __init__(self):
+            self.chunks = []
+
+        def index_chunks(self, chunks):
+            self.chunks.extend(chunks)
+
+    fake_rag = FakeRag()
+    monkeypatch.setattr("app.services.web_research_service._get_rag_engine", lambda _path: fake_rag)
+
+    def fake_execute(self, agent_input):
+        url = agent_input.payload["url"]
+        return {
+            "url": url,
+            "retrieved_at": "2026-12-06T15:00:00+00:00",
+            "text_blocks": ["Scope 1 emissions were 120 tCO2e."],
+            "pages": [
+                {"url": url, "text_blocks": ["Scope 1 emissions were 120 tCO2e."]},
+                {
+                    "url": f"{url}?page=2",
+                    "text_blocks": [
+                        "Scope 1 emissions were 120 tCO2e.",
+                        "Renewable electricity reached 80 percent.",
+                    ],
+                },
+            ],
+        }
+
+    monkeypatch.setattr("app.services.web_research_service.WebScrapingAgent.execute", fake_execute)
+    response = client.post(
+        "/api/v1/web-research/scrape",
+        headers=headers,
+        json={
+            "company_id": company["id"],
+            "reporting_year": 2025,
+            "urls": ["https://example.com/sustainability"],
+            "max_pages": 2,
+        },
+    )
+
+    assert response.status_code == 201
+    result = response.get_json()
+    assert result["stored_evidence_count"] == 2
+    assert result["duplicate_evidence_count"] == 1
+    assert result["rendering_mode"] == "static_html"
+    assert [source["url"] for source in result["sources"]] == [
+        "https://example.com/sustainability",
+        "https://example.com/sustainability?page=2",
+    ]
+    assert len(fake_rag.chunks) == 2
+    with app.app_context():
+        evidence = db.session.query(Evidence).filter_by(company_id=company["id"]).all()
+        assert len(evidence) == 3
+        assert sum(not row.is_primary for row in evidence) == 1
+        assert all(row.source_type == "web" and row.source_url for row in evidence)
+
+    dashboard = client.get(
+        f"/api/v1/dashboard/summary?company_id={company['id']}&year=2025",
+        headers=headers,
+    )
+    assert dashboard.status_code == 200
+    summary = dashboard.get_json()
+    assert summary["web_evidence_count"] == 3
+    assert summary["web_source_count"] == 2
+    assert summary["web_evidence_last_saved_at"]
 
 
 def test_document_upload_returns_accepted_while_processing_is_queued(tmp_path: Path, monkeypatch):

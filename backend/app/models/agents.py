@@ -52,6 +52,9 @@ class WorkflowRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     objective: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(String(32), default="queued", nullable=False)
+    input_payload_json: Mapped[dict[str, object]] = mapped_column(
+        JSON, default=dict, nullable=False
+    )
     agent_sequence_json: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     checkpoints_json: Mapped[list[dict[str, object]]] = mapped_column(
         JSON, default=list, nullable=False

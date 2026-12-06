@@ -3,8 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.agents.base import AgentInput, BaseAgent
-from app.extensions import db
-from app.models.documents import Evidence
+from app.services.document_service import search_evidence_records
 
 
 class ResearchAgent(BaseAgent):
@@ -19,13 +18,16 @@ class ResearchAgent(BaseAgent):
     output_schema = {"summary": "string", "evidence_ids": "string[]"}
 
     def execute(self, agent_input: AgentInput) -> dict[str, Any]:
-        evs = (
-            db.session.query(Evidence)
-            .filter_by(company_id=agent_input.company_id, reporting_year=agent_input.reporting_year)
-            .limit(20)
-            .all()
+        evidence = search_evidence_records(
+            query_text=agent_input.objective,
+            company_id=agent_input.company_id,
+            year=agent_input.reporting_year,
         )
         return {
-            "summary": f"Synthesized {len(evs)} stored evidence records for FY {agent_input.reporting_year}",
-            "evidence_ids": [e.id for e in evs],
+            "summary": (
+                f"Retrieved {len(evidence)} source-linked evidence records "
+                f"for FY {agent_input.reporting_year}"
+            ),
+            "evidence_ids": [item["id"] for item in evidence],
+            "evidence": evidence,
         }

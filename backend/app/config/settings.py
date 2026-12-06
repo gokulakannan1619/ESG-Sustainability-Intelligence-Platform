@@ -19,7 +19,7 @@ class AppSettings:
     env: str = os.getenv("FLASK_ENV", "development")
     debug: bool = os.getenv("FLASK_DEBUG", "1") == "1"
     host: str = os.getenv("BACKEND_HOST", "127.0.0.1")
-    port: int = int(os.getenv("BACKEND_PORT", "5000"))
+    port: int = int(os.getenv("BACKEND_PORT", "5001"))
 
     secret_key: str = os.getenv("SECRET_KEY", "local-dev-secret-key-change-in-env-32chars")
     jwt_secret_key: str = os.getenv("JWT_SECRET_KEY", "local-jwt-secret-key-change-in-env-32chars")

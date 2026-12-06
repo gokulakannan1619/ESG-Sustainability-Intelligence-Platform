@@ -241,6 +241,7 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
   company_id VARCHAR(36) NOT NULL,
   objective TEXT NOT NULL,
   status VARCHAR(32) NOT NULL DEFAULT 'queued',
+  input_payload_json JSON NOT NULL,
   agent_sequence_json JSON NOT NULL,
   checkpoints_json JSON NOT NULL,
   current_checkpoint VARCHAR(120) NULL,
@@ -430,4 +431,19 @@ CREATE TABLE IF NOT EXISTS reports (
   updated_at DATETIME(6) NOT NULL,
   INDEX ix_reports_company_year (company_id, reporting_year),
   CONSTRAINT fk_rep_company FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS quality_evaluations (
+  id VARCHAR(36) PRIMARY KEY,
+  company_id VARCHAR(36) NOT NULL,
+  reporting_year INT NOT NULL,
+  extraction_accuracy_pct DOUBLE NULL,
+  autofill_accuracy_pct DOUBLE NULL,
+  evidence_coverage_pct DOUBLE NULL,
+  validation_pass_rate_pct DOUBLE NULL,
+  expected_metrics INT NOT NULL DEFAULT 0,
+  expected_answers INT NOT NULL DEFAULT 0,
+  details_json JSON NOT NULL,
+  created_at DATETIME(6) NOT NULL,
+  updated_at DATETIME(6) NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

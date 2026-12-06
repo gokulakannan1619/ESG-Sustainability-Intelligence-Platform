@@ -12,6 +12,7 @@ from app.models.esg_governance import (
     Report,
 )
 from app.models.identity import Company, Facility, Role, User, UserRole
+from app.models.quality import QualityEvaluation
 from app.models.questionnaires import Answer, Question, Questionnaire
 from app.models.security import AuthSession, SecurityAuditEvent
 
@@ -43,4 +44,5 @@ __all__ = [
     "Report",
     "AuthSession",
     "SecurityAuditEvent",
+    "QualityEvaluation",
 ]

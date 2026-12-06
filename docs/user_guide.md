@@ -23,7 +23,7 @@ python -m flask --app run db upgrade
 ```
 Optional: load the labelled demonstration roles and emission factors from `database\seed_demo.sql`.
 
-## 3. Start Backend (`http://127.0.0.1:5000`)
+## 3. Start Backend (`http://127.0.0.1:5001`)
 ```powershell
 cd C:\Users\GOKULAKANNAN\OneDrive\Desktop\ESG\backend
 .\.venv\Scripts\python.exe run.py

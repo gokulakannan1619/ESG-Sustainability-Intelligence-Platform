@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
+from typing import Literal
 
 from flask import Blueprint, Response, current_app, jsonify, request, send_file, stream_with_context
 from sqlalchemy import case, func
@@ -12,7 +13,7 @@ from app.agents.base import AgentInput
 from app.exceptions.handlers import AppError, NotFoundError
 from app.extensions import db
 from app.models.agents import AgentLog, WorkflowRun
-from app.models.documents import Document, ExtractedMetric
+from app.models.documents import Document, Evidence, ExtractedMetric
 from app.models.esg_governance import (
     Approval,
     AuditLog,
@@ -22,8 +23,10 @@ from app.models.esg_governance import (
     Report,
 )
 from app.models.identity import Company, Facility, User
+from app.models.quality import QualityEvaluation
 from app.models.questionnaires import Answer, Question, Questionnaire
 from app.services.auth_service import check_company_access, require_auth
+from app.services.conflict_service import list_conflicts
 from app.services.report_service import generate_esg_report, list_reports
 from app.workflows.langgraph_runner import resume_workflow_run, start_workflow_run
 
@@ -110,6 +113,7 @@ def _serialize_workflow(wf: WorkflowRun, company_names: dict[str, str]) -> dict[
         "company_id": wf.company_id,
         "company_name": company_names.get(wf.company_id, wf.company_id),
         "objective": wf.objective,
+        "source_urls": (wf.input_payload_json or {}).get("source_urls", []),
         "status": wf.status,
         "agent_sequence": wf.agent_sequence_json,
         "started_at": wf.started_at.isoformat(),
@@ -145,17 +149,41 @@ def post_start_workflow():
     body = request.get_json(silent=True) or {}
     company_id = str(body.get("company_id", "")).strip()
     objective = str(body.get("objective", "Full ESG Pipeline")).strip()
-    year = int(body.get("reporting_year", 2025))
+    raw_year = body.get("reporting_year", 2025)
+    if isinstance(raw_year, bool):
+        raise AppError("reporting_year must be a positive integer", status_code=400)
+    try:
+        year = int(raw_year)
+    except (TypeError, ValueError) as exc:
+        raise AppError("reporting_year must be a positive integer", status_code=400) from exc
     run_async = bool(body.get("async", True))
-    fail_on_step = body.get("fail_on_step")
     if not company_id:
         raise AppError("company_id is required", status_code=400)
+    if not objective:
+        raise AppError("objective is required", status_code=400)
+    if year < 1900 or year > 2200:
+        raise AppError("reporting_year must be between 1900 and 2200", status_code=400)
+    raw_urls = body.get("source_urls", [])
+    if not isinstance(raw_urls, list) or len(raw_urls) > 10:
+        raise AppError("source_urls must contain no more than 10 URLs", status_code=400)
+    if any(
+        not isinstance(url, str) or not url.strip() or len(url.strip()) > 512 for url in raw_urls
+    ):
+        raise AppError(
+            "Each source URL must be a non-empty string of at most 512 characters",
+            status_code=400,
+        )
+    source_urls = [url.strip() for url in raw_urls]
+    report_format = str(body.get("report_format", "PDF"))
+    if report_format.lower() not in {"pdf", "excel"}:
+        raise AppError("report_format must be PDF or Excel", status_code=400)
     check_company_access(company_id)
     wf = start_workflow_run(
         company_id=company_id,
         objective=objective,
         reporting_year=year,
-        fail_on_step=fail_on_step,
+        source_urls=source_urls,
+        report_format=report_format,
         run_async=run_async,
         flask_app=current_app._get_current_object(),  # type: ignore[attr-defined]
     )
@@ -358,7 +386,7 @@ def get_dashboard_summary():
     fac_q = db.session.query(Facility)
     doc_q = db.session.query(Document)
     calc_q = db.session.query(Calculation).filter_by(reporting_year=year)
-    conf_q = db.session.query(Conflict).filter_by(status="Open")
+    conf_q = db.session.query(Conflict).filter_by(status="Open", reporting_year=year)
     met_q = db.session.query(ExtractedMetric).filter_by(reporting_year=year)
 
     if company_id:
@@ -367,6 +395,21 @@ def get_dashboard_summary():
         calc_q = calc_q.filter_by(company_id=company_id)
         conf_q = conf_q.filter_by(company_id=company_id)
         met_q = met_q.filter_by(company_id=company_id)
+
+    web_evidence_query = db.session.query(Evidence).filter_by(
+        source_type="web",
+        reporting_year=year,
+    )
+    if company_id:
+        web_evidence_query = web_evidence_query.filter_by(company_id=company_id)
+    web_evidence_count = web_evidence_query.count()
+    web_source_count = (
+        web_evidence_query.with_entities(func.count(func.distinct(Evidence.source_url))).scalar()
+        or 0
+    )
+    latest_web_evidence_at = web_evidence_query.with_entities(
+        func.max(Evidence.created_at)
+    ).scalar()
 
     document_count, processed_document_count = doc_q.with_entities(
         func.count(Document.id),
@@ -387,7 +430,7 @@ def get_dashboard_summary():
         .filter(Questionnaire.reporting_year == year)
     )
     evidence_query = (
-        db.session.query(Answer.evidence_ids_json)
+        db.session.query(Answer.evidence_ids_json, Questionnaire.company_id)
         .join(Question, Answer.question_id == Question.id)
         .join(Questionnaire, Question.questionnaire_id == Questionnaire.id)
         .filter(Questionnaire.reporting_year == year)
@@ -407,7 +450,26 @@ def get_dashboard_summary():
     evidence_refs = evidence_query.all()
     total_questions = int(total_questions or 0)
     answered_questions = int(answered_questions or 0)
-    ev_covered = sum(1 for (refs,) in evidence_refs if refs)
+    evidence_ids = {evidence_id for refs, _ in evidence_refs for evidence_id in (refs or [])}
+    evidence_owners = (
+        {
+            evidence_id: evidence_company_id
+            for evidence_id, evidence_company_id in db.session.query(
+                Evidence.id, Evidence.company_id
+            )
+            .filter(Evidence.id.in_(evidence_ids), Evidence.reporting_year == year)
+            .all()
+        }
+        if evidence_ids
+        else {}
+    )
+    ev_covered = sum(
+        1
+        for refs, answer_company_id in evidence_refs
+        if any(
+            evidence_owners.get(evidence_id) == answer_company_id for evidence_id in (refs or [])
+        )
+    )
     evidence_coverage_pct = (
         round((ev_covered / total_questions) * 100, 1) if total_questions > 0 else None
     )
@@ -429,6 +491,162 @@ def get_dashboard_summary():
     )
     comp_counts = dict(comp_rows)
 
+    evaluation_query = db.session.query(QualityEvaluation).filter_by(reporting_year=year)
+    if company_id:
+        evaluation_query = evaluation_query.filter_by(company_id=company_id)
+    latest_evaluations: dict[str, QualityEvaluation] = {}
+    for evaluation in evaluation_query.order_by(QualityEvaluation.created_at.desc()).all():
+        latest_evaluations.setdefault(evaluation.company_id, evaluation)
+
+    def weighted_accuracy(
+        attribute: Literal["extraction_accuracy_pct", "autofill_accuracy_pct"],
+    ) -> float | None:
+        measured: list[tuple[float, int]] = []
+        for item in latest_evaluations.values():
+            if attribute == "extraction_accuracy_pct":
+                score = item.extraction_accuracy_pct
+                weight = item.expected_metrics
+            else:
+                score = item.autofill_accuracy_pct
+                weight = item.expected_answers
+            if score is not None and weight > 0:
+                measured.append((score, weight))
+        total_weight = sum(weight for _, weight in measured)
+        if not total_weight:
+            return None
+        return round(sum(score * weight for score, weight in measured) / total_weight, 1)
+
+    log_query = db.session.query(
+        AgentLog.agent_name,
+        func.count(AgentLog.id),
+        func.sum(case((AgentLog.level == "ERROR", 1), else_=0)),
+    )
+    if company_id:
+        log_query = log_query.join(WorkflowRun).filter(WorkflowRun.company_id == company_id)
+    agent_activity = [
+        {"agent": name, "runs": int(runs), "errors": int(errors or 0)}
+        for name, runs, errors in log_query.group_by(AgentLog.agent_name)
+        .order_by(func.count(AgentLog.id).desc())
+        .limit(10)
+        .all()
+    ]
+
+    recent_documents_query = db.session.query(Document)
+    workflow_query = db.session.query(WorkflowRun)
+    if company_id:
+        recent_documents_query = recent_documents_query.filter_by(company_id=company_id)
+        workflow_query = workflow_query.filter_by(company_id=company_id)
+    recent_uploads = [
+        {
+            "id": doc.id,
+            "company_id": doc.company_id,
+            "facility_id": doc.facility_id,
+            "filename": doc.filename,
+            "document_type": doc.document_type,
+            "file_size_bytes": doc.file_size_bytes,
+            "reporting_year": doc.reporting_year,
+            "status": doc.status,
+            "progress_pct": doc.progress_pct,
+            "error_message": doc.error_message,
+            "uploaded_at": doc.created_at.isoformat(),
+        }
+        for doc in recent_documents_query.order_by(Document.created_at.desc()).limit(5).all()
+    ]
+    companies_by_id = {company.id: company.name for company in db.session.query(Company).all()}
+    recent_workflows = [
+        _serialize_workflow(workflow, companies_by_id)
+        for workflow in workflow_query.order_by(WorkflowRun.created_at.desc()).limit(5).all()
+    ]
+
+    pending_query = (
+        db.session.query(Answer, Question, Questionnaire)
+        .join(Question, Answer.question_id == Question.id)
+        .join(Questionnaire, Question.questionnaire_id == Questionnaire.id)
+        .filter(
+            Questionnaire.reporting_year == year,
+            Answer.status.notin_(("Approved", "Rejected", "Not Found", "Not Started")),
+        )
+    )
+    if company_id:
+        pending_query = pending_query.filter(Questionnaire.company_id == company_id)
+    pending_approvals = []
+    for answer, question, questionnaire in (
+        pending_query.order_by(Answer.updated_at.desc()).limit(5).all()
+    ):
+        evidence_rows = (
+            db.session.query(Evidence)
+            .filter(
+                Evidence.id.in_(answer.evidence_ids_json),
+                Evidence.company_id == questionnaire.company_id,
+                Evidence.reporting_year == year,
+            )
+            .all()
+            if answer.evidence_ids_json
+            else []
+        )
+        document_ids = {item.document_id for item in evidence_rows if item.document_id}
+        document_names = (
+            {
+                document.id: document.filename
+                for document in db.session.query(Document)
+                .filter(Document.id.in_(document_ids))
+                .all()
+            }
+            if document_ids
+            else {}
+        )
+        pending_approvals.append(
+            {
+                "id": answer.id,
+                "questionnaire_id": questionnaire.id,
+                "question_code": question.question_code,
+                "question_text": question.question_text,
+                "category": question.category,
+                "mapped_metric": question.mapped_metric,
+                "answer_text": answer.answer_text,
+                "status": answer.status,
+                "reporting_period": answer.reporting_period,
+                "confidence": answer.confidence,
+                "verification_status": answer.verification_status,
+                "reviewer_status": answer.reviewer_status,
+                "rejection_reason": answer.rejection_reason,
+                "evidence": [
+                    {
+                        "id": item.id,
+                        "document_id": item.document_id or "",
+                        "document_name": document_names.get(item.document_id or "", "Source"),
+                        "source_type": item.source_type,
+                        "excerpt": item.excerpt,
+                        "page_number": item.page_number,
+                        "paragraph_ref": item.paragraph_ref,
+                        "excel_sheet": item.excel_sheet,
+                        "cell_ref": item.cell_ref,
+                        "source_url": item.source_url,
+                        "reporting_year": item.reporting_year,
+                        "facility_name": None,
+                        "is_primary": item.is_primary,
+                        "duplicate_of_id": item.duplicate_of_id,
+                        "relevance_score": None,
+                    }
+                    for item in evidence_rows
+                ],
+                "calculation_id": answer.calculation_id,
+                "has_conflict": answer.has_conflict,
+            }
+        )
+
+    unresolved_query = db.session.query(Conflict).filter(
+        Conflict.reporting_year == year, Conflict.status != "Resolved"
+    )
+    if company_id:
+        unresolved_query = unresolved_query.filter_by(company_id=company_id)
+    unresolved_ids = {
+        conflict_id for (conflict_id,) in unresolved_query.with_entities(Conflict.id).all()
+    }
+    unresolved_conflicts = [
+        item for item in list_conflicts(company_id) if item["id"] in unresolved_ids
+    ][:5]
+
     return (
         jsonify(
             {
@@ -438,9 +656,14 @@ def get_dashboard_summary():
                 "processed_documents": int(processed_document_count or 0),
                 "total_questions": total_questions,
                 "answered_questions": answered_questions,
-                "extraction_accuracy_pct": None,
-                "autofill_accuracy_pct": None,
+                "extraction_accuracy_pct": weighted_accuracy("extraction_accuracy_pct"),
+                "autofill_accuracy_pct": weighted_accuracy("autofill_accuracy_pct"),
                 "evidence_coverage_pct": evidence_coverage_pct,
+                "web_evidence_count": web_evidence_count,
+                "web_source_count": int(web_source_count),
+                "web_evidence_last_saved_at": (
+                    latest_web_evidence_at.isoformat() if latest_web_evidence_at else None
+                ),
                 "total_emissions_tco2e": round(total_emissions, 4) if calc_rows else None,
                 "open_conflicts": conf_q.count(),
                 "scope_breakdown": [{"scope": k, "tco2e": v} for k, v in scope_totals.items()],
@@ -450,11 +673,11 @@ def get_dashboard_summary():
                 "compliance_distribution": [
                     {"status": k, "count": v} for k, v in comp_counts.items()
                 ],
-                "agent_activity": [],
-                "recent_uploads": [],
-                "pending_approvals": [],
-                "recent_workflows": [],
-                "unresolved_conflicts": [],
+                "agent_activity": agent_activity,
+                "recent_uploads": recent_uploads,
+                "pending_approvals": pending_approvals,
+                "recent_workflows": recent_workflows,
+                "unresolved_conflicts": unresolved_conflicts,
             }
         ),
         200,

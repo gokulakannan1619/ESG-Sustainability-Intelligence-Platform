@@ -24,11 +24,7 @@ export type ComplianceStatus =
   | 'Requires Review'
   | 'Potential Non-Compliance';
 
-export type UserRoleName =
-  | 'Administrator'
-  | 'Sustainability Manager'
-  | 'Reviewer'
-  | 'Viewer';
+export type UserRoleName = 'Administrator' | 'Sustainability Manager' | 'Reviewer' | 'Viewer';
 
 export interface PaginatedResponse<T> {
   items: T[];
@@ -131,6 +127,22 @@ export interface EvidenceRecord {
   is_primary: boolean;
   duplicate_of_id?: string | null;
   relevance_score?: number | null;
+}
+
+export interface WebResearchResult {
+  company_id: string;
+  reporting_year: number;
+  rendering_mode: 'static_html';
+  sources: Array<{
+    url: string;
+    retrieved_at: string;
+    text_blocks: string[];
+    blocks_found: number;
+    blocks_truncated: boolean;
+    new_evidence_count: number;
+  }>;
+  stored_evidence_count: number;
+  duplicate_evidence_count: number;
 }
 
 export interface Questionnaire {
@@ -266,6 +278,7 @@ export interface WorkflowRun {
   company_id: string;
   company_name: string;
   objective: string;
+  source_urls?: string[];
   status: 'queued' | 'running' | 'completed' | 'failed' | 'paused';
   agent_sequence: string[];
   started_at: string;
@@ -347,11 +360,19 @@ export interface DashboardSummary {
   extraction_accuracy_pct: number | null;
   autofill_accuracy_pct: number | null;
   evidence_coverage_pct: number | null;
+  web_evidence_count: number;
+  web_source_count: number;
+  web_evidence_last_saved_at: string | null;
   total_emissions_tco2e: number | null;
   open_conflicts: number;
   scope_breakdown: Array<{ scope: string; tco2e: number }>;
   monthly_emissions: Array<{ month: string; scope1: number; scope2: number; scope3: number }>;
-  resource_trends: Array<{ month: string; energy_mwh: number; water_m3: number; waste_tons: number }>;
+  resource_trends: Array<{
+    month: string;
+    energy_mwh: number;
+    water_m3: number;
+    waste_tons: number;
+  }>;
   esg_distribution: Array<{ category: string; count: number }>;
   compliance_distribution: Array<{ status: string; count: number }>;
   agent_activity: Array<{ agent: string; runs: number; errors: number }>;
@@ -359,4 +380,41 @@ export interface DashboardSummary {
   pending_approvals: QuestionAnswerItem[];
   recent_workflows: WorkflowRun[];
   unresolved_conflicts: ConflictRecord[];
+}
+
+export interface GroundTruthMetric {
+  metric_name: string;
+  normalized_value: number;
+  normalized_unit: string;
+}
+
+export interface GroundTruthAnswer {
+  question_id: string;
+  answer: string;
+}
+
+export interface QualityEvaluationResult {
+  id: string;
+  company_id: string;
+  reporting_year: number;
+  extraction_accuracy_pct: number | null;
+  autofill_accuracy_pct: number | null;
+  evidence_coverage_pct: number | null;
+  validation_pass_rate_pct: number | null;
+  expected_metrics: number;
+  expected_answers: number;
+  details: {
+    metrics: Array<{
+      metric_name: string;
+      matched: boolean;
+      evidence_linked: boolean;
+      open_conflict: boolean;
+    }>;
+    answers: Array<{
+      question_id: string;
+      matched: boolean;
+      evidence_linked: boolean;
+    }>;
+  };
+  evaluated_at: string;
 }

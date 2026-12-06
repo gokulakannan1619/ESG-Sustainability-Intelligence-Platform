@@ -64,14 +64,46 @@ afterEach(() => {
 
 describe('Phase 4 ESG Intelligence Screens', () => {
   it('renders Executive Overview Dashboard KPI cards without fabricated percentages', async () => {
-    vi.spyOn(dashboardService, 'getSummary').mockRejectedValue(
-      new ApiClientError('Authentication required', 401)
-    );
+    vi.spyOn(dashboardService, 'getSummary').mockResolvedValue({
+      total_companies: 1,
+      total_facilities: 0,
+      uploaded_documents: 0,
+      processed_documents: 0,
+      total_questions: 0,
+      answered_questions: 0,
+      extraction_accuracy_pct: null,
+      autofill_accuracy_pct: null,
+      evidence_coverage_pct: null,
+      web_evidence_count: 3,
+      web_source_count: 1,
+      web_evidence_last_saved_at: '2026-12-06T15:00:00+00:00',
+      total_emissions_tco2e: null,
+      open_conflicts: 0,
+      scope_breakdown: [],
+      monthly_emissions: [],
+      resource_trends: [],
+      esg_distribution: [],
+      compliance_distribution: [],
+      agent_activity: [],
+      recent_uploads: [],
+      pending_approvals: [],
+      recent_workflows: [],
+      unresolved_conflicts: [],
+    });
     wrap(<OverviewPage />);
     expect(await screen.findByText('Total Companies')).toBeInTheDocument();
     expect(screen.getByText('Extraction Accuracy')).toBeInTheDocument();
     expect(screen.getByText('Evidence Coverage')).toBeInTheDocument();
     expect(screen.getByText('Open Conflicts')).toBeInTheDocument();
+    expect(await screen.findByText('API Connected')).toBeInTheDocument();
+    expect(
+      screen.getByText(/1 public source\(s\) · 3 evidence record\(s\) saved for FY 2025/)
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Review or scrape public sources' })).toHaveAttribute(
+      'href',
+      '/evidence-viewer'
+    );
+    expect(screen.getByText('Measure Accuracy Against Verified Labels')).toBeInTheDocument();
   });
 
   it('reports an authentication requirement when the backend responds with 401', async () => {
@@ -82,8 +114,7 @@ describe('Phase 4 ESG Intelligence Screens', () => {
     wrap(<OverviewPage />);
 
     expect(await screen.findByText('Sign-In Required')).toBeInTheDocument();
-    expect(screen.getByText(/401 Unauthorized/)).toBeInTheDocument();
-    expect(screen.getByText(/does not have a sign-in screen yet/i)).toBeInTheDocument();
+    expect(screen.getByText(/your session has expired/i)).toBeInTheDocument();
     expect(screen.queryByText(/backend is not running/i)).not.toBeInTheDocument();
   });
 

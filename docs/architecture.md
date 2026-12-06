@@ -1,7 +1,7 @@
 # Architecture Overview — ESG Intelligence AI
 
 ## 1. System Design Principles
-- **Local-Only Execution:** All services run locally (`http://localhost:5173` frontend, `http://localhost:5000` backend, local MySQL 8, local ChromaDB, local filesystem storage).
+- **Local-Only Execution:** All services run locally (`http://localhost:5173` frontend, `http://127.0.0.1:5001` backend, local MySQL 8, local ChromaDB, local filesystem storage).
 - **Evidence-First Traceability:** Every extracted metric, calculation, compliance finding, and questionnaire answer links back to a persistent `evidence` and `document` source record (page, paragraph, sheet/cell, or URL).
 - **Deterministic Calculations & Strict Validation:** Carbon emissions are computed deterministically in Python (`Activity Data × Emission Factor`) using versioned emission factors. LLMs never invent official emissions values, citations, or resolutions for conflicting evidence.
 - **Non-Blocking Agent Workflows:** Long-running document extraction, RAG indexing, and LangGraph multi-agent workflows run asynchronously in a background worker with MySQL-persisted checkpoints so Flask HTTP threads remain responsive.
@@ -16,7 +16,7 @@
 +------------------------------------+------------------------------------+
                                      | REST JSON + SSE (/api/v1/*)
 +------------------------------------v------------------------------------+
-| Flask Backend (http://localhost:5000)                                   |
+| Flask Backend (http://127.0.0.1:5001)                                   |
 | - Blueprints (Auth, Companies, Facilities, Docs, RAG, Agents, Calc...)  |
 | - Pydantic Schemas & Centralized Exception Handling                     |
 | - Service Layer & Repository Layer                                      |

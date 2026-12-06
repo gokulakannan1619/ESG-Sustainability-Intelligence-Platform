@@ -16,10 +16,14 @@ import type {
   ExecutionLogEntry,
   ExtractedMetric,
   Facility,
+  GroundTruthAnswer,
+  GroundTruthMetric,
   PaginatedResponse,
   QuestionAnswerItem,
   Questionnaire,
+  QualityEvaluationResult,
   UserAccount,
+  WebResearchResult,
   WorkflowRun,
 } from '@/types/esg';
 
@@ -28,6 +32,21 @@ export const dashboardService = {
     const { data } = await apiClient.get<DashboardSummary>('/dashboard/summary', {
       params: { company_id: companyId, year },
     });
+    return data;
+  },
+};
+
+export const qualityService = {
+  evaluate: async (payload: {
+    company_id: string;
+    reporting_year: number;
+    expected_metrics: GroundTruthMetric[];
+    expected_answers: GroundTruthAnswer[];
+  }): Promise<QualityEvaluationResult> => {
+    const { data } = await apiClient.post<QualityEvaluationResult>(
+      '/evaluations/ground-truth',
+      payload
+    );
     return data;
   },
 };
@@ -58,7 +77,10 @@ export const companiesService = {
     const { data } = await apiClient.post<Company>('/companies', payload);
     return data;
   },
-  update: async (id: string, payload: Partial<Omit<Company, 'id' | 'created_at'>>): Promise<Company> => {
+  update: async (
+    id: string,
+    payload: Partial<Omit<Company, 'id' | 'created_at'>>
+  ): Promise<Company> => {
     const { data } = await apiClient.put<Company>(`/companies/${id}`, payload);
     return data;
   },
@@ -107,7 +129,11 @@ export const questionnairesService = {
     });
     return data;
   },
-  create: async (payload: { company_id: string; title: string; reporting_year: number }): Promise<Questionnaire> => {
+  create: async (payload: {
+    company_id: string;
+    title: string;
+    reporting_year: number;
+  }): Promise<Questionnaire> => {
     const { data } = await apiClient.post<Questionnaire>('/questionnaires', payload);
     return data;
   },
@@ -178,6 +204,18 @@ export const metricsEvidenceService = {
   },
 };
 
+export const webResearchService = {
+  scrapePublicSources: async (payload: {
+    company_id: string;
+    reporting_year: number;
+    urls: string[];
+    max_pages?: number;
+  }): Promise<WebResearchResult> => {
+    const { data } = await apiClient.post<WebResearchResult>('/web-research/scrape', payload);
+    return data;
+  },
+};
+
 export const calculationsService = {
   listFactors: async (): Promise<EmissionFactor[]> => {
     const { data } = await apiClient.get<EmissionFactor[]>('/calculations/emission-factors');
@@ -205,7 +243,10 @@ export const calculationsService = {
 };
 
 export const complianceConflictsService = {
-  listCompliance: async (companyId: string, framework?: string): Promise<ComplianceRequirementResult[]> => {
+  listCompliance: async (
+    companyId: string,
+    framework?: string
+  ): Promise<ComplianceRequirementResult[]> => {
     const { data } = await apiClient.get<ComplianceRequirementResult[]>('/compliance', {
       params: { company_id: companyId, framework: framework || undefined },
     });
@@ -229,7 +270,10 @@ export const complianceConflictsService = {
   },
   resolveConflict: async (
     conflictId: string,
-    payload: { action: 'Investigate' | 'Request Evidence' | 'Escalate' | 'Resolve'; explanation: string }
+    payload: {
+      action: 'Investigate' | 'Request Evidence' | 'Escalate' | 'Resolve';
+      explanation: string;
+    }
   ): Promise<ConflictRecord> => {
     const { data } = await apiClient.post<ConflictRecord>(
       `/conflicts/${conflictId}/resolve`,
@@ -258,6 +302,19 @@ export const aiOperationsService = {
   },
   resumeWorkflow: async (workflowId: string): Promise<WorkflowRun> => {
     const { data } = await apiClient.post<WorkflowRun>(`/workflows/${workflowId}/resume`);
+    return data;
+  },
+  startWorkflow: async (payload: {
+    company_id: string;
+    objective: string;
+    reporting_year: number;
+    source_urls: string[];
+    report_format: 'PDF' | 'Excel';
+  }): Promise<WorkflowRun> => {
+    const { data } = await apiClient.post<WorkflowRun>('/workflows/start', {
+      ...payload,
+      async: true,
+    });
     return data;
   },
   listLogs: async (params: {

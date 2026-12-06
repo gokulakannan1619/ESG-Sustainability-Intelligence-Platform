@@ -28,6 +28,7 @@ Use the Flask `create-admin` command to bootstrap the first Administrator before
 - `POST /api/v1/documents/<id>/retry`, `GET /api/v1/documents/<id>/metrics`, `GET /api/v1/documents/<id>/file`
 - `GET /api/v1/metrics?company_id=&category=&year=`
 - `GET /api/v1/evidence/search?company_id=&year=&query=&source_type=`
+- `POST /api/v1/web-research/scrape` — Fetch public source URLs and persist source-linked evidence.
 - Upload and retry return `202 Accepted` with `status: "processing"` by default. Poll `GET /api/v1/documents` for progress and terminal `processed`/`failed` status. Set `DOCUMENT_PROCESSING_ASYNC=0` only to run extraction inline.
 
 ## Questionnaires & Review
@@ -45,7 +46,12 @@ Use the Flask `create-admin` command to bootstrap the first Administrator before
 - `GET /api/v1/agents`, `POST /api/v1/agents/<id>/run`
 - `GET /api/v1/workflows`, `POST /api/v1/workflows/start`, `POST /api/v1/workflows/<id>/resume`, `GET /api/v1/workflows/<id>/stream` (SSE)
 - `GET /api/v1/logs`, `GET /api/v1/audit`, `GET /api/v1/dashboard/summary`
+- `POST /api/v1/evaluations/ground-truth` — Persist an accuracy evaluation from manually verified metric and answer labels. Requires an Administrator or Sustainability Manager session.
 - `GET /api/v1/reports`, `POST /api/v1/reports/generate`, `GET /api/v1/reports/<id>/download`
 - `PUT /api/v1/settings`
 
-Public web search uses Tavily when `TAVILY_API_KEY` is configured in the backend environment. Without a key, the search agent reports that search is unavailable and never labels user-supplied URLs as discovered results.
+Public web search uses Tavily when `TAVILY_API_KEY` is configured in the backend environment; otherwise it tries DuckDuckGo HTML search. Search objectives are sent to the selected public search provider. User-supplied URLs remain candidate URLs and are not represented as search discoveries. If DuckDuckGo challenges the request, supplied URLs can still be scraped; without supplied URLs, the workflow fails visibly and requests Tavily configuration or source URLs.
+
+Web scraping parses static HTML and does not execute page JavaScript. It follows at most five same-origin pages per URL and captures at most 1,000 text blocks per page; each source record reports the total blocks found and whether content was truncated. For safety, it only fetches URLs resolving to public IP addresses and refuses HTTP redirects; enter the final public page URL directly.
+
+The ground-truth endpoint accepts `company_id`, `reporting_year`, a non-empty `expected_metrics` array (`metric_name`, `normalized_value`, `normalized_unit`), and an optional `expected_answers` array (`question_id`, `answer`). Accuracy values remain `null` until labels are submitted; dashboard percentages are computed from the latest evaluation per company and weighted by its labeled sample count.
