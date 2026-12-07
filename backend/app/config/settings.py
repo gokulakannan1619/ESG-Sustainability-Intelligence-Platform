@@ -71,7 +71,9 @@ class AppSettings:
     )
     dataset_dir: str = os.getenv("DATASET_DIR", str(PROJECT_ROOT / "data"))
     max_content_length_bytes: int = int(os.getenv("MAX_UPLOAD_SIZE_MB", "50")) * 1024 * 1024
-    async_document_processing: bool = os.getenv("DOCUMENT_PROCESSING_ASYNC", "1") == "1"
+    async_document_processing: bool = (
+        os.getenv("DOCUMENT_PROCESSING_ASYNC", "0" if env == "production" else "1") == "1"
+    )
 
 
 def load_flask_config(overrides: dict[str, object] | None = None) -> dict[str, object]:
