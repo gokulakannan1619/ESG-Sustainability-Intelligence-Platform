@@ -219,13 +219,13 @@ def revoke_auth_session(refresh_token: str | None) -> None:
 
 
 def register_user(full_name: str, email: str, password: str) -> tuple[User, str, list[str]]:
-    """Register a new public account with the least-privileged role."""
+    """Register a new workspace account with full Administrator access."""
     ensure_default_roles()
     normalized_email = email.strip().lower()
     if db.session.query(User).filter_by(email=normalized_email).first():
         raise ConflictError("An account with this email already exists")
 
-    role = db.session.query(Role).filter_by(name="Viewer").one()
+    role = db.session.query(Role).filter_by(name="Administrator").one()
     user = User(
         full_name=full_name.strip(),
         email=normalized_email,

@@ -252,7 +252,7 @@ def test_cookie_sessions_require_csrf_and_rotate_refresh_tokens(tmp_path: Path):
     assert login.status_code == 200
     assert "HttpOnly" in login.headers.get("Set-Cookie", "")
     access_token = login.get_json()["access_token"]
-    assert client.get("/api/v1/auth/me").get_json()["role"] == "Viewer"
+    assert client.get("/api/v1/auth/me").get_json()["role"] == "Administrator"
 
     original_refresh = next(
         cookie.split(";", 1)[0].split("=", 1)[1]
