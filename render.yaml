@@ -15,9 +15,7 @@ services:
     runtime: python
     plan: free
     rootDir: backend
-    buildCommand: >-
-      pip install -r requirements.txt &&
-      (cd ../frontend && npm ci && VITE_API_BASE_URL=/api/v1 npm run build)
+    buildCommand: pip install -r requirements.txt
     startCommand: >-
       python -m flask --app run db upgrade &&
       python -m flask --app run seed-indian-companies &&

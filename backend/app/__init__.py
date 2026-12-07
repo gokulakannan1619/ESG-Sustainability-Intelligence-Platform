@@ -175,7 +175,12 @@ def create_app(config_overrides: dict[str, object] | None = None) -> Flask:
             )
         return response
 
-    frontend_dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+    static_spa = Path(__file__).resolve().parent / "static_spa"
+    frontend_dist = (
+        static_spa
+        if (static_spa / "index.html").is_file()
+        else Path(__file__).resolve().parents[2] / "frontend" / "dist"
+    )
     if (frontend_dist / "index.html").is_file():
 
         @app.get("/")
