@@ -11,6 +11,12 @@ load_dotenv(PROJECT_ROOT / ".env")
 load_dotenv(PROJECT_ROOT / "backend" / ".env")
 
 
+def _normalize_database_url(url: str) -> str:
+    if url.startswith("postgres://"):
+        return "postgresql://" + url[len("postgres://") :]
+    return url
+
+
 @dataclass(frozen=True)
 class AppSettings:
     """Typed local configuration loaded from environment variables."""
@@ -35,9 +41,11 @@ class AppSettings:
     document_encryption_key: str = os.getenv("DOCUMENT_ENCRYPTION_KEY", "")
     trusted_proxy_hops: int = int(os.getenv("TRUSTED_PROXY_HOPS", "0"))
 
-    sqlalchemy_database_uri: str = os.getenv(
-        "DATABASE_URL",
-        "mysql+pymysql://root:password@127.0.0.1:3306/esg_intelligence_db",
+    sqlalchemy_database_uri: str = _normalize_database_url(
+        os.getenv(
+            "DATABASE_URL",
+            "mysql+pymysql://root:password@127.0.0.1:3306/esg_intelligence_db",
+        )
     )
 
     upload_dir: str = os.getenv("UPLOAD_DIR", str(PROJECT_ROOT / "storage" / "uploads"))
