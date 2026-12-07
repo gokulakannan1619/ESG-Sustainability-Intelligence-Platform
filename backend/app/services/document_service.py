@@ -419,6 +419,15 @@ def list_documents(
     if status:
         query = query.filter_by(status=status)
     docs = query.order_by(Document.created_at.desc()).all()
+    changed = False
+    for d in docs:
+        if d.status == "processing" and d.storage_path and not Path(d.storage_path).exists():
+            d.status = "failed"
+            d.progress_pct = 0
+            d.error_message = "File missing after server restart — please re-upload"
+            changed = True
+    if changed:
+        db.session.commit()
     return [serialize_document(d) for d in docs]
 
 

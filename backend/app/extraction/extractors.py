@@ -88,16 +88,48 @@ def _extract_digital_pdf(file_path: Path) -> ExtractionResult:
     )
 
 
-_rapidocr_engine: Any = None
+def _rapidocr_subprocess(img: Image.Image) -> tuple[str, float | None]:
+    """Run RapidOCR in a short-lived subprocess so ONNX memory is reclaimed immediately."""
+    import json
+    import subprocess
+    import sys
+    import tempfile
 
+    bounded = img.convert("RGB")
+    if max(bounded.size) > 1600:
+        bounded.thumbnail((1600, 1600))
 
-def _get_rapidocr_engine() -> Any:
-    global _rapidocr_engine
-    if _rapidocr_engine is None:
-        from rapidocr_onnxruntime import RapidOCR
-
-        _rapidocr_engine = RapidOCR()
-    return _rapidocr_engine
+    with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
+        tmp_path = Path(tmp.name)
+    try:
+        bounded.save(tmp_path, format="PNG")
+        script = (
+            "import json, sys, numpy as np; "
+            "from PIL import Image; "
+            "from rapidocr_onnxruntime import RapidOCR; "
+            "img = np.array(Image.open(sys.argv[1]).convert('RGB')); "
+            "res, _ = RapidOCR()(img); "
+            "lines = [str(i[1]).strip() for i in (res or []) "
+            "if len(i) >= 2 and str(i[1]).strip()]; "
+            "scores = [float(i[2]) for i in (res or []) if len(i) >= 3]; "
+            "conf = round(sum(scores)/len(scores), 4) if scores else None; "
+            "print(json.dumps({'text': '\\n'.join(lines), 'conf': conf}))"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", script, str(tmp_path)],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            payload = json.loads(proc.stdout.strip().splitlines()[-1])
+            return str(payload.get("text", "")), payload.get("conf")
+        return "", None
+    except Exception:
+        return "", None
+    finally:
+        tmp_path.unlink(missing_ok=True)
 
 
 def _ocr_image(img: Image.Image) -> tuple[str, float | None]:
@@ -117,16 +149,7 @@ def _ocr_image(img: Image.Image) -> tuple[str, float | None]:
             conf_val = None
         return text.strip(), conf_val
     except pytesseract.TesseractNotFoundError:
-        import numpy as np
-
-        engine = _get_rapidocr_engine()
-        result, _ = engine(np.array(img.convert("RGB")))
-        if not result:
-            return "", None
-        lines = [str(item[1]).strip() for item in result if len(item) >= 2 and str(item[1]).strip()]
-        scores = [float(item[2]) for item in result if len(item) >= 3]
-        avg_conf = round(sum(scores) / len(scores), 4) if scores else None
-        return "\n".join(lines), avg_conf
+        return _rapidocr_subprocess(img)
 
 
 def _extract_ocr_file(file_path: Path, is_pdf: bool) -> ExtractionResult:
