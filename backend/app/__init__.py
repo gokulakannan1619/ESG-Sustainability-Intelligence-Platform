@@ -5,7 +5,7 @@ from pathlib import Path
 
 import click
 from cryptography.fernet import Fernet
-from flask import Flask, redirect, request
+from flask import Flask, abort, redirect, request, send_from_directory
 from flask.cli import with_appcontext
 from werkzeug.middleware.proxy_fix import ProxyFix
 
@@ -164,13 +164,28 @@ def create_app(config_overrides: dict[str, object] | None = None) -> Flask:
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-        response.headers.setdefault(
-            "Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
-        )
+        if request.path.startswith("/api/"):
+            response.headers.setdefault(
+                "Content-Security-Policy",
+                "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+            )
         if app.config.get("FORCE_HTTPS"):
             response.headers.setdefault(
                 "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
             )
         return response
+
+    frontend_dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+    if (frontend_dist / "index.html").is_file():
+
+        @app.get("/")
+        @app.get("/<path:asset_path>")
+        def serve_frontend_spa(asset_path: str = ""):
+            if asset_path.startswith("api/") or asset_path == "api":
+                abort(404)
+            candidate = (frontend_dist / asset_path).resolve()
+            if asset_path and candidate.is_file() and frontend_dist.resolve() in candidate.parents:
+                return send_from_directory(frontend_dist, asset_path)
+            return send_from_directory(frontend_dist, "index.html")
 
     return app
