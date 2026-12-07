@@ -124,19 +124,9 @@ def create_app(config_overrides: dict[str, object] | None = None) -> Flask:
     @app.cli.command("seed-indian-companies")
     @with_appcontext
     def seed_indian_companies_command() -> None:
-        from flask import current_app
-
-        from app.models.document import ExtractedMetric
-        from app.services.seed_service import process_indian_companies, seed_indian_companies
+        from app.services.seed_service import seed_indian_companies
 
         summary = seed_indian_companies()
-        if db.session.query(ExtractedMetric.id).first() is None:
-            proc = process_indian_companies(str(current_app.config["DATASET_DIR"]))
-            click.echo(
-                f"Seeded {summary['companies_added']} Indian companies and processed "
-                f"{proc['companies_processed']} companies."
-            )
-            return
         click.echo(
             f"Seeded {summary['companies_added']} Indian companies and "
             f"{summary['facilities_added']} facilities."
