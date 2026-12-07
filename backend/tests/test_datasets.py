@@ -114,3 +114,28 @@ def test_dataset_api_rejects_invalid_pagination_and_path_traversal(tmp_path: Pat
         headers=headers,
     )
     assert missing_file.status_code == 404
+
+
+def test_seed_indian_companies_is_idempotent(tmp_path: Path):
+    from app.models.identity import Company, Facility
+    from app.services.seed_service import seed_indian_companies
+
+    app, _ = _dataset_app(tmp_path)
+    with app.app_context():
+        first = seed_indian_companies()
+        assert first["companies_added"] == 10
+        assert first["facilities_added"] == 11
+        assert db.session.query(Company).count() == 10
+        assert db.session.query(Facility).count() == 11
+
+        second = seed_indian_companies()
+        assert second["companies_added"] == 0
+        assert second["facilities_added"] == 0
+
+
+def test_indian_companies_csv_dataset_present():
+    csv_path = Path(__file__).resolve().parents[2] / "data" / "indian_companies_esg_dataset.csv"
+    assert csv_path.is_file()
+    lines = csv_path.read_text(encoding="utf-8").strip().splitlines()
+    assert len(lines) == 51  # header + 10 Indian companies x 5 years
+    assert "Tata Consultancy Services Limited" in lines[1]

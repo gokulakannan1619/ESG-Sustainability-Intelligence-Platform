@@ -116,7 +116,7 @@ def _make_node(step_name: str):
                     f"FY{state.get('reporting_year', 2025)} sustainability ESG disclosure"
                 ).strip(),
                 "company_name": company_name,
-                "max_results": 5,
+                "max_results": 3,
                 "urls": state.get("source_urls", []),
             }
         elif step_name == "report_generation":
@@ -161,31 +161,20 @@ def _make_node(step_name: str):
             scrape_inputs = source_urls or [""]
             scrape_results: list[dict[str, Any]] = []
             durations: list[int] = []
+            scrape_errors: list[str] = []
             for source_url in scrape_inputs:
                 agent_input = AgentInput(
                     workflow_id=wf_id,
                     company_id=state["company_id"],
                     objective=state["objective"],
                     reporting_year=state.get("reporting_year", 2025),
-                    payload={"url": source_url, "max_pages": 3} if source_url else {},
+                    payload={"url": source_url, "max_pages": 1} if source_url else {},
                 )
-                output = AGENT_EXECUTOR.run_agent(step_name, agent_input, max_retries=1)
-                if not output.success:
-                    _persist_checkpoint(
-                        wf_id,
-                        step_name,
-                        "failed",
-                        error_msg=output.error,
-                        duration_ms=output.duration_ms,
-                        tokens_used=output.tokens_used,
-                        retry_number=output.retry_number,
-                    )
-                    return {
-                        **state,
-                        "failed_step": step_name,
-                        "error_message": output.error or "Agent execution failed",
-                    }
+                output = AGENT_EXECUTOR.run_agent(step_name, agent_input, max_retries=0)
                 durations.append(output.duration_ms)
+                if not output.success:
+                    scrape_errors.append(output.error or "Agent execution failed")
+                    continue
                 if output.data.get("url"):
                     scrape_results.append(output.data)
 
@@ -198,11 +187,18 @@ def _make_node(step_name: str):
                 if scrape_results
                 else {"stored_evidence_count": 0, "duplicate_evidence_count": 0}
             )
+            summary_msg = (
+                f"Scraped {len(scrape_results)} public source page(s); "
+                f"stored {stored['stored_evidence_count']} evidence block(s)"
+            )
+            if not scrape_results and scrape_errors:
+                summary_msg = (
+                    f"Skipped {len(scrape_errors)} unreachable/blocked public URL(s); "
+                    "continuing pipeline with local company documents and metrics"
+                )
             output_data = {
-                "summary": (
-                    f"Scraped {len(scrape_results)} public source page(s); "
-                    f"stored {stored['stored_evidence_count']} evidence block(s)"
-                ),
+                "summary": summary_msg,
+                "scrape_warnings": scrape_errors[:5],
                 **stored,
             }
             duration_ms = sum(durations) or 1

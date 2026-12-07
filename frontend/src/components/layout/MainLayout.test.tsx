@@ -30,7 +30,6 @@ const EXPECTED_SIDEBAR_LABELS = [
   'Reports',
   'Audit History',
   'Users & Roles',
-  'Settings',
 ];
 
 function renderWithRouter(initialEntries = ['/']) {

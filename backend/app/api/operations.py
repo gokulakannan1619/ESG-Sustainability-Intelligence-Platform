@@ -647,6 +647,43 @@ def get_dashboard_summary():
         item for item in list_conflicts(company_id) if item["id"] in unresolved_ids
     ][:5]
 
+    monthly_map: dict[str, dict[str, float]] = {}
+    for c in calc_q.all():
+        bucket = c.created_at.strftime("%Y-%m") if c.created_at else f"FY {year}"
+        entry = monthly_map.setdefault(bucket, {"scope1": 0.0, "scope2": 0.0, "scope3": 0.0})
+        if c.scope == "Scope 1":
+            entry["scope1"] = round(entry["scope1"] + float(c.result_tco2e), 4)
+        elif c.scope.startswith("Scope 2"):
+            entry["scope2"] = round(entry["scope2"] + float(c.result_tco2e), 4)
+        else:
+            entry["scope3"] = round(entry["scope3"] + float(c.result_tco2e), 4)
+    monthly_emissions = [{"month": m, **vals} for m, vals in sorted(monthly_map.items())]
+
+    metric_q = db.session.query(ExtractedMetric).filter_by(reporting_year=year)
+    if company_id:
+        metric_q = metric_q.filter_by(company_id=company_id)
+    metrics_rows = metric_q.all()
+
+    resource_map: dict[str, dict[str, float]] = {}
+    for m in metrics_rows:
+        name_l = m.metric_name.lower()
+        unit_l = m.normalized_unit.lower()
+        bucket = m.created_at.strftime("%Y-%m") if m.created_at else f"FY {year}"
+        r_entry = resource_map.setdefault(
+            bucket, {"energy_mwh": 0.0, "water_m3": 0.0, "waste_tons": 0.0}
+        )
+        if ("electric" in name_l or "energy" in name_l) and unit_l == "mwh":
+            r_entry["energy_mwh"] = round(r_entry["energy_mwh"] + float(m.normalized_value), 2)
+        elif "water" in name_l and unit_l in {"m3", "kl"}:
+            r_entry["water_m3"] = round(r_entry["water_m3"] + float(m.normalized_value), 2)
+        elif ("waste" in name_l or "refrigerant" in name_l) and unit_l in {"tonnes", "tonne", "t"}:
+            r_entry["waste_tons"] = round(r_entry["waste_tons"] + float(m.normalized_value), 4)
+    resource_trends = [
+        {"month": m, **vals}
+        for m, vals in sorted(resource_map.items())
+        if vals["energy_mwh"] > 0 or vals["water_m3"] > 0 or vals["waste_tons"] > 0
+    ]
+
     return (
         jsonify(
             {
@@ -667,8 +704,8 @@ def get_dashboard_summary():
                 "total_emissions_tco2e": round(total_emissions, 4) if calc_rows else None,
                 "open_conflicts": conf_q.count(),
                 "scope_breakdown": [{"scope": k, "tco2e": v} for k, v in scope_totals.items()],
-                "monthly_emissions": [],
-                "resource_trends": [],
+                "monthly_emissions": monthly_emissions,
+                "resource_trends": resource_trends,
                 "esg_distribution": [{"category": k, "count": v} for k, v in esg_counts.items()],
                 "compliance_distribution": [
                     {"status": k, "count": v} for k, v in comp_counts.items()

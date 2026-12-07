@@ -138,7 +138,7 @@ export function QuestionnaireReviewPage() {
       ) : (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Column 1: Questions */}
-          <div className="space-y-3 lg:col-span-4">
+          <div className="space-y-3 lg:col-span-4 lg:max-h-[calc(100vh-190px)] lg:overflow-y-auto lg:pr-1">
             {items.map((item) => (
               <QuestionCard
                 key={item.id}
@@ -150,7 +150,13 @@ export function QuestionnaireReviewPage() {
           </div>
 
           {/* Column 2: AI Answer & Actions */}
-          <div className="space-y-4 lg:col-span-4">
+          <div className="space-y-4 lg:col-span-4 lg:sticky lg:top-[84px] lg:self-start">
+            <AnswerEditor
+              key={activeItem.id}
+              item={activeItem}
+              isSaving={editMutation.isPending}
+              onSaveEdit={(id, text) => editMutation.mutate({ id, text })}
+            />
             <Card>
               <CardHeader
                 title={activeItem.question_code}
@@ -165,16 +171,10 @@ export function QuestionnaireReviewPage() {
                 />
               </CardBody>
             </Card>
-            <AnswerEditor
-              key={activeItem.id}
-              item={activeItem}
-              isSaving={editMutation.isPending}
-              onSaveEdit={(id, text) => editMutation.mutate({ id, text })}
-            />
           </div>
 
           {/* Column 3: Supporting Evidence */}
-          <div className="lg:col-span-4">
+          <div className="lg:col-span-4 lg:sticky lg:top-[84px] lg:self-start">
             <EvidenceViewer evidence={activeItem.evidence} />
           </div>
         </div>

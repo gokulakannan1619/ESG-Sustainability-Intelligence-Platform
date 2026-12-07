@@ -21,17 +21,18 @@ export function EvidenceExplorerPage() {
   const { selectedCompanyId, reportingYear } = useWorkspace();
   const [query, setQuery] = useState('');
   const [sourceType, setSourceType] = useState('');
+  const [scopeFilter, setScopeFilter] = useState<'all' | 'company'>('all');
 
   const { data = [], isLoading, isError, refetch } = useQuery({
-    queryKey: ['evidence-search', selectedCompanyId, reportingYear, query, sourceType],
+    queryKey: ['evidence-search', scopeFilter, selectedCompanyId, reportingYear, query, sourceType],
     queryFn: () =>
       metricsEvidenceService.searchEvidence({
-        company_id: selectedCompanyId,
+        company_id: scopeFilter === 'company' ? selectedCompanyId : undefined,
         year: reportingYear,
         query: query || undefined,
         source_type: sourceType || undefined,
       }),
-    enabled: Boolean(selectedCompanyId),
+    enabled: scopeFilter === 'all' || Boolean(selectedCompanyId),
     retry: false,
   });
 
@@ -50,6 +51,16 @@ export function EvidenceExplorerPage() {
           onChange={setQuery}
           placeholder="Semantic & keyword search across indexed evidence..."
           className="w-96"
+        />
+        <FilterDropdown
+          ariaLabel="Filter company scope"
+          value={scopeFilter}
+          onChange={(val) => setScopeFilter(val === 'company' ? 'company' : 'all')}
+          placeholder="All Companies"
+          options={[
+            { value: 'all', label: 'All Companies' },
+            { value: 'company', label: 'Selected Company Only' },
+          ]}
         />
         <FilterDropdown
           ariaLabel="Filter source type"
@@ -77,7 +88,7 @@ export function EvidenceExplorerPage() {
             <Card key={ev.id}>
               <CardHeader
                 title={ev.document_name}
-                subtitle={`FY ${ev.reporting_year} · ${ev.facility_name ?? 'Corporate'}`}
+                subtitle={`${ev.company_name ? `${ev.company_name} · ` : ''}FY ${ev.reporting_year} · ${ev.facility_name ?? 'Corporate'}`}
                 action={
                   <StatusBadge
                     label={ev.is_primary ? 'Primary' : 'Duplicate'}

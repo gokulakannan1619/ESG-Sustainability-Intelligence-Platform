@@ -17,7 +17,8 @@ import {
 import { PageHeader } from '@/components/layout';
 import { SUPPORTED_FRAMEWORKS } from '@/constants/frameworks';
 import { useToast } from '@/hooks/useToast';
-import { companiesService } from '@/services/esgServices';
+import { useWorkspace } from '@/hooks/useWorkspace';
+import { aiOperationsService, companiesService } from '@/services/esgServices';
 import type { Company } from '@/types/esg';
 
 const companySchema = z.object({
@@ -34,6 +35,7 @@ type CompanyFormValues = z.infer<typeof companySchema>;
 export function CompaniesPage() {
   const queryClient = useQueryClient();
   const { notify } = useToast();
+  const { setSelectedCompanyId, reportingYear } = useWorkspace();
   const [formOpen, setFormOpen] = useState(false);
   const [editingCompany, setEditingCompany] = useState<Company | null>(null);
   const [selectedProfile, setSelectedProfile] = useState<Company | null>(null);
@@ -70,11 +72,27 @@ export function CompaniesPage() {
       editingCompany
         ? companiesService.update(editingCompany.id, values)
         : companiesService.create(values),
-    onSuccess: () => {
+    onSuccess: (saved) => {
       void queryClient.invalidateQueries({ queryKey: ['companies'] });
+      if (!editingCompany && saved?.id) {
+        setSelectedCompanyId(saved.id);
+        void aiOperationsService
+          .startWorkflow({
+            company_id: saved.id,
+            objective: `Initial 12-agent ESG intelligence assessment for ${saved.name}`,
+            reporting_year: reportingYear,
+            source_urls: [],
+            report_format: 'PDF',
+          })
+          .then(() => {
+            void queryClient.invalidateQueries({ queryKey: ['workflows'] });
+            void queryClient.invalidateQueries({ queryKey: ['agents'] });
+          })
+          .catch(() => undefined);
+      }
       notify({
         type: 'success',
-        title: editingCompany ? 'Company Updated' : 'Company Created',
+        title: editingCompany ? 'Company Updated' : 'Company Created & 12-Agent Pipeline Started',
       });
       setFormOpen(false);
       setEditingCompany(null);

@@ -20,7 +20,6 @@ import { OverviewPage } from '@/pages/OverviewPage';
 import { QuestionnaireReviewPage } from '@/pages/QuestionnaireReviewPage';
 import { QuestionnairesPage } from '@/pages/QuestionnairesPage';
 import { ReportsPage } from '@/pages/ReportsPage';
-import { SettingsPage } from '@/pages/SettingsPage';
 import { UsersPage } from '@/pages/UsersPage';
 import { WorkflowsPage } from '@/pages/WorkflowsPage';
 
@@ -68,7 +67,6 @@ export function AppRouter() {
         <Route path="/reports" element={<ReportsPage />} />
         <Route path="/audit" element={<AuditPage />} />
         <Route path="/users" element={<UsersPage />} />
-        <Route path="/settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

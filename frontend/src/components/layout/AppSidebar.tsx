@@ -74,20 +74,6 @@ function SidebarContent({ collapsed, onNavigate }: { collapsed: boolean; onNavig
           </div>
         ))}
       </nav>
-
-      {/* Footer status */}
-      <div className="shrink-0 border-t border-white/10 p-3">
-        {!collapsed ? (
-          <div className="rounded-lg bg-sidebar-hover/80 px-3 py-2">
-            <p className="text-xs font-medium text-white">Local Command Center</p>
-            <p className="text-[11px] text-slate-400">MySQL 8 · Local ChromaDB</p>
-          </div>
-        ) : (
-          <div className="flex justify-center" title="Local Workspace">
-            <span className="h-2.5 w-2.5 rounded-full bg-success" />
-          </div>
-        )}
-      </div>
     </div>
   );
 }

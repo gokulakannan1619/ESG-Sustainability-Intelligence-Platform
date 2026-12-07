@@ -4,6 +4,8 @@ from typing import Any
 
 from app.exceptions.handlers import NotFoundError
 from app.extensions import db
+from app.models.documents import ExtractedMetric
+from app.models.esg_governance import Calculation
 from app.models.identity import Company, Facility
 from app.schemas.companies import CompanyCreateRequest, CompanyUpdateRequest, FacilityCreateRequest
 
@@ -22,6 +24,35 @@ def serialize_company(company: Company) -> dict[str, Any]:
 
 
 def serialize_facility(facility: Facility) -> dict[str, Any]:
+    metrics = (
+        db.session.query(ExtractedMetric)
+        .filter_by(facility_id=facility.id)
+        .order_by(ExtractedMetric.created_at.desc())
+        .all()
+    )
+    energy_mwh: float | None = None
+    water_m3: float | None = None
+    for m in metrics:
+        name_l = m.metric_name.lower()
+        unit_l = m.normalized_unit.lower()
+        if energy_mwh is None and ("electric" in name_l or "energy" in name_l) and unit_l == "mwh":
+            energy_mwh = round(float(m.normalized_value), 2)
+        if water_m3 is None and "water" in name_l and unit_l in {"m3", "kl"}:
+            water_m3 = round(float(m.normalized_value), 2)
+
+    calcs = db.session.query(Calculation).filter_by(facility_id=facility.id).all()
+    emissions_tco2e: float | None = None
+    if calcs:
+        emissions_tco2e = round(sum(float(c.result_tco2e) for c in calcs), 2)
+    else:
+        scope_vals = [
+            float(m.normalized_value)
+            for m in metrics
+            if "scope 1" in m.metric_name.lower() or "scope 2" in m.metric_name.lower()
+        ]
+        if scope_vals:
+            emissions_tco2e = round(sum(scope_vals), 2)
+
     return {
         "id": facility.id,
         "company_id": facility.company_id,
@@ -30,9 +61,9 @@ def serialize_facility(facility: Facility) -> dict[str, Any]:
         "facility_type": facility.facility_type,
         "production_info": facility.production_info or "",
         "reporting_boundary": facility.reporting_boundary,
-        "energy_mwh": None,
-        "water_m3": None,
-        "emissions_tco2e": None,
+        "energy_mwh": energy_mwh,
+        "water_m3": water_m3,
+        "emissions_tco2e": emissions_tco2e,
     }
 
 

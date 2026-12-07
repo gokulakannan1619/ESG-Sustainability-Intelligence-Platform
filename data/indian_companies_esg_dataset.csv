@@ -1,0 +1,51 @@
+CompanyID,CompanyName,Industry,Region,Country,Headquarters,NSE_Ticker,BRSR_Applicable,Year,Revenue_INR_Cr,ESG_Overall,ESG_Environmental,ESG_Social,ESG_Governance,Scope1_tCO2e,Scope2_tCO2e,CarbonEmissions_tCO2e,WaterUsage_kL,EnergyConsumption_MWh
+IND-001,Tata Consultancy Services Limited,Information Technology,Asia,India,Mumbai Maharashtra,TCS,Yes,2021,164177,81.4,83.2,79.8,81.2,18420,248150,266570,1180000,520400
+IND-001,Tata Consultancy Services Limited,Information Technology,Asia,India,Mumbai Maharashtra,TCS,Yes,2022,191754,82.9,85.0,81.1,82.6,17650,214300,231950,1125000,501200
+IND-001,Tata Consultancy Services Limited,Information Technology,Asia,India,Mumbai Maharashtra,TCS,Yes,2023,225458,84.6,87.4,82.5,83.9,16210,189400,205610,1084000,485900
+IND-001,Tata Consultancy Services Limited,Information Technology,Asia,India,Mumbai Maharashtra,TCS,Yes,2024,240893,86.1,89.2,84.0,85.1,14980,156200,171180,1040000,471500
+IND-001,Tata Consultancy Services Limited,Information Technology,Asia,India,Mumbai Maharashtra,TCS,Yes,2025,255324,87.5,90.8,85.4,86.3,13840,132450,146290,998500,458200
+IND-002,Reliance Industries Limited,Energy and Petrochemicals,Asia,India,Mumbai Maharashtra,RELIANCE,Yes,2021,539238,68.2,62.4,70.1,72.1,36450000,4120000,40570000,148500000,112400000
+IND-002,Reliance Industries Limited,Energy and Petrochemicals,Asia,India,Mumbai Maharashtra,RELIANCE,Yes,2022,792756,70.1,64.8,71.8,73.7,37820000,3980000,41800000,145200000,115100000
+IND-002,Reliance Industries Limited,Energy and Petrochemicals,Asia,India,Mumbai Maharashtra,RELIANCE,Yes,2023,976524,72.4,67.5,73.6,76.1,36190000,3750000,39940000,139800000,111800000
+IND-002,Reliance Industries Limited,Energy and Petrochemicals,Asia,India,Mumbai Maharashtra,RELIANCE,Yes,2024,1000122,74.8,70.3,75.4,78.7,34950000,3420000,38370000,134600000,108400000
+IND-002,Reliance Industries Limited,Energy and Petrochemicals,Asia,India,Mumbai Maharashtra,RELIANCE,Yes,2025,1045200,76.9,73.1,77.2,80.4,33410000,3150000,36560000,129400000,104900000
+IND-003,Infosys Limited,Information Technology,Asia,India,Bengaluru Karnataka,INFY,Yes,2021,100472,85.2,88.6,82.4,84.6,11240,86500,97740,890000,342000
+IND-003,Infosys Limited,Information Technology,Asia,India,Bengaluru Karnataka,INFY,Yes,2022,121641,86.7,90.1,83.9,86.1,10450,74200,84650,845000,329500
+IND-003,Infosys Limited,Information Technology,Asia,India,Bengaluru Karnataka,INFY,Yes,2023,146767,88.1,91.5,85.2,87.6,9620,61800,71420,812000,318400
+IND-003,Infosys Limited,Information Technology,Asia,India,Bengaluru Karnataka,INFY,Yes,2024,153670,89.4,92.8,86.6,88.8,8890,51400,60290,784000,309100
+IND-003,Infosys Limited,Information Technology,Asia,India,Bengaluru Karnataka,INFY,Yes,2025,162840,90.6,94.0,87.9,89.9,8150,42900,51050,756000,298800
+IND-004,HDFC Bank Limited,Banking and Financial Services,Asia,India,Mumbai Maharashtra,HDFCBANK,Yes,2021,146063,76.5,73.4,77.8,78.3,16800,148900,165700,420000,265000
+IND-004,HDFC Bank Limited,Banking and Financial Services,Asia,India,Mumbai Maharashtra,HDFCBANK,Yes,2022,157263,78.2,75.6,79.1,79.9,16150,142300,158450,412000,259400
+IND-004,HDFC Bank Limited,Banking and Financial Services,Asia,India,Mumbai Maharashtra,HDFCBANK,Yes,2023,204666,79.8,77.5,80.6,81.3,15480,136500,151980,405000,254100
+IND-004,HDFC Bank Limited,Banking and Financial Services,Asia,India,Mumbai Maharashtra,HDFCBANK,Yes,2024,283649,81.4,79.4,82.1,82.7,14920,128400,143320,396000,248700
+IND-004,HDFC Bank Limited,Banking and Financial Services,Asia,India,Mumbai Maharashtra,HDFCBANK,Yes,2025,312450,82.9,81.2,83.5,84.0,14180,119600,133780,384000,241200
+IND-005,ITC Limited,FMCG and Agribusiness,Asia,India,Kolkata West Bengal,ITC,Yes,2021,53155,84.0,87.2,82.1,82.7,985000,312000,1297000,18900000,4820000
+IND-005,ITC Limited,FMCG and Agribusiness,Asia,India,Kolkata West Bengal,ITC,Yes,2022,65205,85.3,88.6,83.4,83.9,952000,295000,1247000,18200000,4690000
+IND-005,ITC Limited,FMCG and Agribusiness,Asia,India,Kolkata West Bengal,ITC,Yes,2023,76012,86.8,90.1,84.8,85.5,914000,276000,1190000,17500000,4540000
+IND-005,ITC Limited,FMCG and Agribusiness,Asia,India,Kolkata West Bengal,ITC,Yes,2024,79568,88.0,91.4,86.1,86.5,876000,254000,1130000,16800000,4410000
+IND-005,ITC Limited,FMCG and Agribusiness,Asia,India,Kolkata West Bengal,ITC,Yes,2025,84120,89.2,92.6,87.3,87.7,838000,231000,1069000,16100000,4280000
+IND-006,Mahindra and Mahindra Limited,Automotive and Farm Equipment,Asia,India,Mumbai Maharashtra,M&M,Yes,2021,74277,79.4,81.8,78.0,78.4,198000,365000,563000,3420000,985000
+IND-006,Mahindra and Mahindra Limited,Automotive and Farm Equipment,Asia,India,Mumbai Maharashtra,M&M,Yes,2022,90171,81.0,83.5,79.6,79.9,189500,342000,531500,3280000,962000
+IND-006,Mahindra and Mahindra Limited,Automotive and Farm Equipment,Asia,India,Mumbai Maharashtra,M&M,Yes,2023,121268,82.6,85.2,81.1,81.5,179200,318000,497200,3150000,938000
+IND-006,Mahindra and Mahindra Limited,Automotive and Farm Equipment,Asia,India,Mumbai Maharashtra,M&M,Yes,2024,139078,84.1,86.9,82.5,82.9,168400,289000,457400,3010000,912000
+IND-006,Mahindra and Mahindra Limited,Automotive and Farm Equipment,Asia,India,Mumbai Maharashtra,M&M,Yes,2025,152400,85.5,88.4,83.8,84.3,157600,261000,418600,2890000,889000
+IND-007,Larsen and Toubro Limited,Engineering and Infrastructure,Asia,India,Mumbai Maharashtra,LT,Yes,2021,135979,75.8,74.2,76.5,76.7,1420000,585000,2005000,8950000,2480000
+IND-007,Larsen and Toubro Limited,Engineering and Infrastructure,Asia,India,Mumbai Maharashtra,LT,Yes,2022,156521,77.3,76.0,77.9,78.0,1375000,554000,1929000,8640000,2410000
+IND-007,Larsen and Toubro Limited,Engineering and Infrastructure,Asia,India,Mumbai Maharashtra,LT,Yes,2023,183341,79.0,78.1,79.4,79.5,1318000,518000,1836000,8310000,2340000
+IND-007,Larsen and Toubro Limited,Engineering and Infrastructure,Asia,India,Mumbai Maharashtra,LT,Yes,2024,221113,80.7,80.2,80.9,81.0,1254000,482000,1736000,7980000,2260000
+IND-007,Larsen and Toubro Limited,Engineering and Infrastructure,Asia,India,Mumbai Maharashtra,LT,Yes,2025,246800,82.3,82.1,82.4,82.4,1192000,445000,1637000,7650000,2190000
+IND-008,Wipro Limited,Information Technology,Asia,India,Bengaluru Karnataka,WIPRO,Yes,2021,61943,82.8,85.4,81.0,82.0,9850,124500,134350,760000,289000
+IND-008,Wipro Limited,Information Technology,Asia,India,Bengaluru Karnataka,WIPRO,Yes,2022,79093,84.1,86.9,82.2,83.2,9120,108400,117520,735000,278000
+IND-008,Wipro Limited,Information Technology,Asia,India,Bengaluru Karnataka,WIPRO,Yes,2023,90488,85.6,88.5,83.7,84.6,8450,92600,101050,710000,268000
+IND-008,Wipro Limited,Information Technology,Asia,India,Bengaluru Karnataka,WIPRO,Yes,2024,89760,87.0,90.1,85.0,85.9,7820,78400,86220,685000,257000
+IND-008,Wipro Limited,Information Technology,Asia,India,Bengaluru Karnataka,WIPRO,Yes,2025,93420,88.3,91.5,86.3,87.1,7240,65900,73140,662000,248000
+IND-009,Bharti Airtel Limited,Telecommunications,Asia,India,Gurugram Haryana,BHARTIARTL,Yes,2021,100616,74.6,72.8,75.1,75.9,412000,1850000,2262000,1450000,3120000
+IND-009,Bharti Airtel Limited,Telecommunications,Asia,India,Gurugram Haryana,BHARTIARTL,Yes,2022,116547,76.4,75.0,76.8,77.4,395000,1740000,2135000,1390000,3040000
+IND-009,Bharti Airtel Limited,Telecommunications,Asia,India,Gurugram Haryana,BHARTIARTL,Yes,2023,139145,78.1,77.2,78.3,78.8,374000,1620000,1994000,1340000,2960000
+IND-009,Bharti Airtel Limited,Telecommunications,Asia,India,Gurugram Haryana,BHARTIARTL,Yes,2024,149982,79.9,79.5,79.9,80.3,352000,1490000,1842000,1280000,2870000
+IND-009,Bharti Airtel Limited,Telecommunications,Asia,India,Gurugram Haryana,BHARTIARTL,Yes,2025,164200,81.6,81.8,81.4,81.6,329000,1350000,1679000,1220000,2780000
+IND-010,Adani Green Energy Limited,Renewable Energy,Asia,India,Ahmedabad Gujarat,ADANIGREEN,Yes,2021,3124,80.5,89.4,76.2,75.9,6200,41800,48000,540000,185000
+IND-010,Adani Green Energy Limited,Renewable Energy,Asia,India,Ahmedabad Gujarat,ADANIGREEN,Yes,2022,5133,82.1,91.0,77.8,77.5,5850,38400,44250,515000,178000
+IND-010,Adani Green Energy Limited,Renewable Energy,Asia,India,Ahmedabad Gujarat,ADANIGREEN,Yes,2023,7792,83.8,92.5,79.4,79.5,5420,34200,39620,488000,171000
+IND-010,Adani Green Energy Limited,Renewable Energy,Asia,India,Ahmedabad Gujarat,ADANIGREEN,Yes,2024,9220,85.4,94.1,81.0,81.1,4980,29600,34580,462000,164000
+IND-010,Adani Green Energy Limited,Renewable Energy,Asia,India,Ahmedabad Gujarat,ADANIGREEN,Yes,2025,11480,86.9,95.4,82.5,82.8,4520,25100,29620,435000,156000

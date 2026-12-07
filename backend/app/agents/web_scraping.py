@@ -10,6 +10,7 @@ from typing import Any
 from urllib.parse import urljoin, urlparse
 from urllib.robotparser import RobotFileParser
 
+import fitz
 import requests
 from bs4 import BeautifulSoup, Tag
 
@@ -85,7 +86,7 @@ class WebScrapingAgent(BaseAgent):
             return {"summary": "No external URL provided; skipped web scraping", "text_blocks": []}
 
         user_agent = os.getenv("WEB_SCRAPE_USER_AGENT", "ESGIntelligenceAI/1.0")
-        timeout = max(1, int(os.getenv("WEB_REQUEST_TIMEOUT_SECONDS", "15")))
+        timeout = max(1, int(os.getenv("WEB_REQUEST_TIMEOUT_SECONDS", "5")))
         min_interval = max(0.0, float(os.getenv("WEB_SCRAPE_MIN_INTERVAL_SECONDS", "1")))
         raw_max_pages = agent_input.payload.get("max_pages", 1)
         if isinstance(raw_max_pages, bool):
@@ -142,34 +143,65 @@ class WebScrapingAgent(BaseAgent):
             if 300 <= resp.status_code < 400:
                 raise ValueError("Page redirects are not followed")
             resp.raise_for_status()
-            soup = BeautifulSoup(resp.text, "html.parser")
-            next_link = soup.find("a", rel=_is_next_link)
-            if not isinstance(next_link, Tag):
-                next_link = soup.find(
-                    "a",
-                    attrs={"aria-label": _is_next_label},
+            content_type = str(getattr(resp, "headers", {}).get("Content-Type", "")).lower()
+            raw_bytes = getattr(resp, "content", b"")
+            is_pdf = (
+                "application/pdf" in content_type
+                or next_url.lower().split("?", 1)[0].endswith(".pdf")
+                or (isinstance(raw_bytes, bytes) and raw_bytes[:5] == b"%PDF-")
+            )
+            discovered_next: str | None = None
+            if is_pdf and isinstance(raw_bytes, bytes) and raw_bytes:
+                all_blocks = []
+                with fitz.open(stream=raw_bytes, filetype="pdf") as pdf_doc:
+                    for page in pdf_doc:
+                        page_text = page.get_text("text") or ""
+                        for para in page_text.split("\n\n"):
+                            cleaned = " ".join(para.split()).strip()
+                            if cleaned:
+                                all_blocks.append(cleaned)
+            elif any(
+                t in content_type
+                for t in (
+                    "image/",
+                    "audio/",
+                    "video/",
+                    "application/octet-stream",
+                    "application/zip",
                 )
-            if not isinstance(next_link, Tag):
-                next_link = next(
-                    (
-                        link
-                        for link in soup.find_all("a", href=True)
-                        if isinstance(link, Tag) and _is_next_text(link)
-                    ),
-                    None,
+            ):
+                all_blocks = []
+            else:
+                soup = BeautifulSoup(resp.text, "html.parser")
+                next_link = soup.find("a", rel=_is_next_link)
+                if not isinstance(next_link, Tag):
+                    next_link = soup.find(
+                        "a",
+                        attrs={"aria-label": _is_next_label},
+                    )
+                if not isinstance(next_link, Tag):
+                    next_link = next(
+                        (
+                            link
+                            for link in soup.find_all("a", href=True)
+                            if isinstance(link, Tag) and _is_next_text(link)
+                        ),
+                        None,
+                    )
+                href = next_link.get("href") if isinstance(next_link, Tag) else None
+                discovered_next = (
+                    urljoin(next_url, href) if isinstance(href, str) and href else None
                 )
-            href = next_link.get("href") if isinstance(next_link, Tag) else None
-            discovered_next = urljoin(next_url, href) if isinstance(href, str) and href else None
-            for element in soup(["script", "style", "nav", "header", "footer", "noscript"]):
-                element.decompose()
-            content_root = soup.find(["main", "article"]) or soup.body or soup
-            if not isinstance(content_root, Tag):
-                content_root = soup
-            all_blocks = [
-                node.get_text(" ", strip=True)
-                for node in content_root.find_all(["p", "h1", "h2", "li"])
-                if node.get_text(strip=True)
-            ]
+                for element in soup(["script", "style", "nav", "header", "footer", "noscript"]):
+                    element.decompose()
+                content_root = soup.find(["main", "article"]) or soup.body or soup
+                if not isinstance(content_root, Tag):
+                    content_root = soup
+                all_blocks = [
+                    node.get_text(" ", strip=True)
+                    for node in content_root.find_all(["p", "h1", "h2", "li"])
+                    if node.get_text(strip=True)
+                ]
             pages.append(
                 {
                     "url": next_url,

@@ -43,6 +43,7 @@ export function QuestionnairesPage() {
   } = useQuery({
     queryKey: ['questionnaires', selectedCompanyId],
     queryFn: () => questionnairesService.list(selectedCompanyId),
+    refetchInterval: 5000,
     enabled: Boolean(selectedCompanyId),
     retry: false,
   });

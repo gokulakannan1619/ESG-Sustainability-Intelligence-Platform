@@ -27,12 +27,20 @@ export function ApprovalActions({
     setRejectOpen(false);
   };
 
+  const hasAnswerValue = Boolean(item.answer_text && item.answer_text.trim().length > 0);
+
   return (
     <div className="space-y-3">
+      {!hasAnswerValue ? (
+        <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          No answer value yet. Enter a value above and save before approving.
+        </p>
+      ) : null}
       <div className="flex flex-wrap items-center gap-2">
         <Button
           size="sm"
           variant="primary"
+          disabled={!hasAnswerValue}
           icon={<CheckCircle2 className="h-4 w-4" />}
           onClick={() => onApprove(item.id)}
         >

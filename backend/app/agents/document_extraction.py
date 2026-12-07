@@ -32,6 +32,9 @@ class DocumentExtractionAgent(BaseAgent):
         )
         processed = [d.id for d in docs if d.status == "processed"]
         return {
-            "summary": f"Verified {len(processed)}/{len(docs)} extracted documents for FY {agent_input.reporting_year}",
+            "summary": (
+                f"Verified {len(processed)}/{len(docs)} extracted documents "
+                f"for FY {agent_input.reporting_year}"
+            ),
             "processed_document_ids": processed,
         }

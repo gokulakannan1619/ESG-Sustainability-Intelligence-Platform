@@ -56,13 +56,19 @@ def generate_esg_report(company_id: str, reporting_year: int, report_format: str
         c.drawString(
             50,
             y,
-            f"Company: {company.name} | Industry: {company.industry} | Location: {company.location}",
+            (
+                f"Company: {company.name} | Industry: {company.industry} "
+                f"| Location: {company.location}"
+            ),
         )
         y -= 18
         c.drawString(
             50,
             y,
-            f"Frameworks: {', '.join(company.frameworks_json)} | Approvals Recorded: {approvals_count}",
+            (
+                f"Frameworks: {', '.join(company.frameworks_json)} "
+                f"| Approvals Recorded: {approvals_count}"
+            ),
         )
         y -= 28
 
@@ -88,7 +94,10 @@ def generate_esg_report(company_id: str, reporting_year: int, report_format: str
             c.drawString(
                 60,
                 y,
-                f"- {calc.scope} ({calc.category}): {calc.result_tco2e} tCO2e [{calc.factor_source} {calc.factor_version}]",
+                (
+                    f"- {calc.scope} ({calc.category}): {calc.result_tco2e} tCO2e "
+                    f"[{calc.factor_source} {calc.factor_version}]"
+                ),
             )
             y -= 14
 
@@ -167,18 +176,26 @@ def generate_esg_report(company_id: str, reporting_year: int, report_format: str
 
         wb.save(str(output_path))
 
-    existing_count = (
+    existing = (
         db.session.query(Report)
-        .filter_by(company_id=company_id, reporting_year=reporting_year)
-        .count()
+        .filter_by(company_id=company_id, reporting_year=reporting_year, report_format=fmt_label)
+        .order_by(Report.created_at.desc())
+        .first()
     )
+    if existing:
+        existing.title = f"{company.name} — FY {reporting_year} ESG Report"
+        existing.file_path = str(output_path)
+        existing.status = "Ready"
+        db.session.commit()
+        return serialize_report(existing)
+
     report = Report(
         id=report_id,
         company_id=company_id,
         title=f"{company.name} — FY {reporting_year} ESG Report",
         report_format=fmt_label,
         reporting_year=reporting_year,
-        version=f"v{existing_count + 1}.0",
+        version="v1.0",
         file_path=str(output_path),
         status="Ready",
     )

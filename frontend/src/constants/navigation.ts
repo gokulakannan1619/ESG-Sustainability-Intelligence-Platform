@@ -15,7 +15,6 @@ import {
   History,
   LayoutDashboard,
   ScrollText,
-  Settings,
   ShieldCheck,
   Users,
 } from 'lucide-react';
@@ -192,15 +191,6 @@ export const NAV_ITEMS: NavItem[] = [
     icon: Users,
     group: 'admin',
     description: 'Manage Administrators, Sustainability Managers, Reviewers, Viewers, and company access.',
-  },
-  {
-    id: 'settings',
-    screenNumber: '18',
-    label: 'Settings',
-    path: '/settings',
-    icon: Settings,
-    group: 'admin',
-    description: 'Configure LLM providers, search, emission factor sources, frameworks, and local storage.',
   },
 ];
 

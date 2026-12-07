@@ -34,7 +34,10 @@ def scrape_public_sources():
     if not isinstance(urls, list) or not 1 <= len(urls) <= 10:
         raise AppError("Provide between 1 and 10 public source URLs", status_code=400)
     if any(not isinstance(url, str) or not url.strip() or len(url.strip()) > 512 for url in urls):
-        raise AppError("Each source URL must be a non-empty string of at most 512 characters", status_code=400)
+        raise AppError(
+            "Each source URL must be a non-empty string of at most 512 characters",
+            status_code=400,
+        )
 
     raw_max_pages = body.get("max_pages", 1)
     if isinstance(raw_max_pages, bool):

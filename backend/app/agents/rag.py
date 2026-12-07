@@ -31,6 +31,8 @@ class RAGAgent(BaseAgent):
         )
         primary_count = sum(1 for h in hits if h.get("is_primary", True))
         return {
-            "summary": f"Hybrid RAG retrieved {len(hits)} evidence chunk(s) ({primary_count} primary)",
+            "summary": (
+                f"Hybrid RAG retrieved {len(hits)} evidence chunk(s) ({primary_count} primary)"
+            ),
             "evidence_ids": [h["id"] for h in hits],
         }

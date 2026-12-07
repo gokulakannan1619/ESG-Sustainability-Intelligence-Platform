@@ -90,11 +90,12 @@ def download_document_file(document_id: str):
         raise NotFoundError(f"Document file {document_id} not found")
     check_company_access(doc.company_id)
     file_bytes = read_document(Path(doc.storage_path))
+    inline = request.args.get("inline") in {"1", "true", "yes"}
     return send_file(
         io.BytesIO(file_bytes),
         download_name=doc.filename,
         mimetype=doc.mime_type,
-        as_attachment=True,
+        as_attachment=not inline,
     )
 
 

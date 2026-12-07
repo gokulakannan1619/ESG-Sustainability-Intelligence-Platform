@@ -88,19 +88,45 @@ def _extract_digital_pdf(file_path: Path) -> ExtractionResult:
     )
 
 
+_rapidocr_engine: Any = None
+
+
+def _get_rapidocr_engine() -> Any:
+    global _rapidocr_engine
+    if _rapidocr_engine is None:
+        from rapidocr_onnxruntime import RapidOCR
+
+        _rapidocr_engine = RapidOCR()
+    return _rapidocr_engine
+
+
 def _ocr_image(img: Image.Image) -> tuple[str, float | None]:
-    text = pytesseract.image_to_string(img)
-    conf_val: float | None = None
     try:
-        data = pytesseract.image_to_data(img, output_type=pytesseract.Output.DICT)
-        confs = [
-            float(c) for c in data.get("conf", []) if str(c).lstrip("-").isdigit() and int(c) >= 0
-        ]
-        if confs:
-            conf_val = round(sum(confs) / len(confs) / 100.0, 4)
-    except Exception:
-        conf_val = None
-    return text.strip(), conf_val
+        text = pytesseract.image_to_string(img)
+        conf_val: float | None = None
+        try:
+            data = pytesseract.image_to_data(img, output_type=pytesseract.Output.DICT)
+            confs = [
+                float(c)
+                for c in data.get("conf", [])
+                if str(c).lstrip("-").isdigit() and int(c) >= 0
+            ]
+            if confs:
+                conf_val = round(sum(confs) / len(confs) / 100.0, 4)
+        except Exception:
+            conf_val = None
+        return text.strip(), conf_val
+    except pytesseract.TesseractNotFoundError:
+        import numpy as np
+
+        engine = _get_rapidocr_engine()
+        result, _ = engine(np.array(img.convert("RGB")))
+        if not result:
+            return "", None
+        lines = [str(item[1]).strip() for item in result if len(item) >= 2 and str(item[1]).strip()]
+        scores = [float(item[2]) for item in result if len(item) >= 3]
+        avg_conf = round(sum(scores) / len(scores), 4) if scores else None
+        return "\n".join(lines), avg_conf
 
 
 def _extract_ocr_file(file_path: Path, is_pdf: bool) -> ExtractionResult:

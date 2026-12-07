@@ -465,9 +465,10 @@ def search_evidence_records(
     facility_id: str | None = None,
 ) -> list[dict[str, Any]]:
     q = (
-        db.session.query(Evidence, Document.filename, Facility.name)
+        db.session.query(Evidence, Document.filename, Facility.name, Company.name)
         .outerjoin(Document, Evidence.document_id == Document.id)
         .outerjoin(Facility, Evidence.facility_id == Facility.id)
+        .outerjoin(Company, Evidence.company_id == Company.id)
     )
     if company_id:
         q = q.filter(Evidence.company_id == company_id)
@@ -483,6 +484,8 @@ def search_evidence_records(
     candidates = [
         {
             "id": ev.id,
+            "company_id": ev.company_id,
+            "company_name": company_name or "Company",
             "document_id": ev.document_id or "",
             "document_name": filename or ev.source_url or "External Source",
             "chunk_id": ev.chunk_id or "",
@@ -499,7 +502,7 @@ def search_evidence_records(
             "duplicate_of_id": ev.duplicate_of_id,
             "relevance_score": None,
         }
-        for ev, filename, facility_name in rows
+        for ev, filename, facility_name, company_name in rows
     ]
 
     if query_text and query_text.strip() and candidates:

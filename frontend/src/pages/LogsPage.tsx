@@ -25,6 +25,7 @@ export function LogsPage() {
         level: level || undefined,
         agent_name: agentName || undefined,
       }),
+    refetchInterval: 5000,
     retry: false,
   });
 

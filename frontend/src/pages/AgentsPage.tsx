@@ -12,6 +12,7 @@ export function AgentsPage() {
   const { data, isError, refetch } = useQuery({
     queryKey: ['agents'],
     queryFn: aiOperationsService.listAgents,
+    refetchInterval: 5000,
     retry: false,
   });
 

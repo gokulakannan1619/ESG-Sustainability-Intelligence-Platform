@@ -48,6 +48,7 @@ export function ConflictsPage() {
     queryKey: ['conflicts', selectedCompanyId],
     queryFn: () => complianceConflictsService.listConflicts(selectedCompanyId),
     enabled: Boolean(selectedCompanyId),
+    refetchInterval: 5000,
     retry: false,
   });
 

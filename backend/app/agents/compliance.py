@@ -23,6 +23,8 @@ class ComplianceAgent(BaseAgent):
             reporting_year=agent_input.reporting_year,
         )
         return {
-            "summary": f"Evaluated {len(findings)} compliance requirement(s) across configured frameworks",
+            "summary": (
+                f"Evaluated {len(findings)} compliance requirement(s) across configured frameworks"
+            ),
             "finding_count": len(findings),
         }

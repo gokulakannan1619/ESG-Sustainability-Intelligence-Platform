@@ -25,7 +25,9 @@ class CalculationAgent(BaseAgent):
         calcs = list_calculations(agent_input.company_id)
         total_tco2e = round(sum(float(c["result_tco2e"]) for c in calcs), 6)
         return {
-            "summary": f"Aggregated {len(calcs)} deterministic calculation(s) totaling {total_tco2e} tCO2e",
+            "summary": (
+                f"Aggregated {len(calcs)} deterministic calculation(s) totaling {total_tco2e} tCO2e"
+            ),
             "calculation_count": len(calcs),
             "total_tco2e": total_tco2e,
         }

@@ -113,6 +113,8 @@ export interface ExtractedMetric {
 
 export interface EvidenceRecord {
   id: string;
+  company_id?: string;
+  company_name?: string;
   document_id: string;
   document_name: string;
   source_type: 'document' | 'web' | 'calculation';

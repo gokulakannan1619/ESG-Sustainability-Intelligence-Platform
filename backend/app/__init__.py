@@ -119,6 +119,31 @@ def create_app(config_overrides: dict[str, object] | None = None) -> Flask:
             raise click.ClickException(exc.message) from exc
         click.echo(f"Initial administrator created for {user.email}")
 
+    @app.cli.command("seed-indian-companies")
+    @with_appcontext
+    def seed_indian_companies_command() -> None:
+        from app.services.seed_service import seed_indian_companies
+
+        summary = seed_indian_companies()
+        click.echo(
+            f"Seeded {summary['companies_added']} Indian companies and "
+            f"{summary['facilities_added']} facilities."
+        )
+
+    @app.cli.command("process-indian-companies")
+    @with_appcontext
+    def process_indian_companies_command() -> None:
+        from flask import current_app
+
+        from app.services.seed_service import process_indian_companies
+
+        summary = process_indian_companies(str(current_app.config["DATASET_DIR"]))
+        click.echo(
+            f"Processed {summary['companies_processed']} Indian companies "
+            f"(seeded {summary['companies_seeded']} new companies, "
+            f"{summary['facilities_seeded']} new facilities)."
+        )
+
     @app.before_request
     def enforce_request_security():
         if app.config.get("FORCE_HTTPS") and not request.is_secure:

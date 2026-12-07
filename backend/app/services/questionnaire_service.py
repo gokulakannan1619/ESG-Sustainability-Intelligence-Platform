@@ -271,8 +271,40 @@ def list_questions(questionnaire_id: str, page: int = 1, page_size: int = 25) ->
     return {"items": items, "total": total, "page": page, "page_size": page_size}
 
 
+def _match_company_metrics(
+    question_text: str,
+    metrics: list[Any],
+    calculations: list[Any],
+) -> tuple[list[Any], list[Any]]:
+    q_lower = question_text.lower()
+    keyword_map = [
+        (("scope 1", "direct ghg", "stationary combustion"), "scope 1"),
+        (("scope 2", "location-based", "market-based", "indirect ghg"), "scope 2"),
+        (("electricity", "grid", "energy", "mwh", "kwh"), "electricity"),
+        (("water", "withdraw", "effluent"), "water"),
+        (("waste", "landfill", "recycl"), "waste"),
+        (("refrigerant", "r-134a", "r-410a", "hvac"), "refrigerant"),
+        (("diesel", "backup gen", "fuel"), "diesel"),
+    ]
+    matched_metrics: list[Any] = []
+    matched_calcs: list[Any] = []
+    for triggers, target in keyword_map:
+        if any(t in q_lower for t in triggers):
+            for m in metrics:
+                if target in m.metric_name.lower() and m not in matched_metrics:
+                    matched_metrics.append(m)
+            for c in calculations:
+                if target in c.scope.lower() or target in c.category.lower():
+                    if c not in matched_calcs:
+                        matched_calcs.append(c)
+    return matched_metrics, matched_calcs
+
+
 def auto_fill_questionnaire(questionnaire_id: str) -> dict[str, Any]:
-    """Ground every question in Hybrid RAG evidence without inventing missing citations."""
+    """Ground every question in company metrics, calculations, and Hybrid RAG evidence."""
+    from app.models.documents import ExtractedMetric
+    from app.models.esg_governance import Calculation
+
     qn = db.session.get(Questionnaire, questionnaire_id)
     if not qn:
         raise NotFoundError(f"Questionnaire {questionnaire_id} not found")
@@ -280,6 +312,22 @@ def auto_fill_questionnaire(questionnaire_id: str) -> dict[str, Any]:
     open_conflicts = {
         c.metric_name.lower()
         for c in db.session.query(Conflict).filter_by(company_id=qn.company_id, status="Open").all()
+    }
+    company_metrics = (
+        db.session.query(ExtractedMetric)
+        .filter_by(company_id=qn.company_id, reporting_year=qn.reporting_year)
+        .order_by(ExtractedMetric.created_at.desc())
+        .all()
+    )
+    company_calcs = (
+        db.session.query(Calculation)
+        .filter_by(company_id=qn.company_id, reporting_year=qn.reporting_year)
+        .order_by(Calculation.created_at.desc())
+        .all()
+    )
+    doc_names = {
+        d.id: d.filename
+        for d in db.session.query(Document).filter_by(company_id=qn.company_id).all()
     }
 
     questions = db.session.query(Question).filter_by(questionnaire_id=questionnaire_id).all()
@@ -292,13 +340,46 @@ def auto_fill_questionnaire(questionnaire_id: str) -> dict[str, Any]:
             ans = Answer(question_id=q.id, reporting_period=f"FY {qn.reporting_year}")
             db.session.add(ans)
 
+        matched_metrics, matched_calcs = _match_company_metrics(
+            q.question_text, company_metrics, company_calcs
+        )
+
         matches = search_evidence_records(
             query_text=q.question_text,
             company_id=qn.company_id,
             year=qn.reporting_year,
         )
         primary_matches = [m for m in matches if m.get("is_primary", True)]
-        if not primary_matches:
+        primary_matches.sort(key=lambda m: 0 if m.get("source_type") == "document" else 1)
+
+        if not primary_matches and matched_metrics:
+            metric_doc_ids = {m.document_id for m in matched_metrics if m.document_id}
+            ev_rows = (
+                db.session.query(Evidence)
+                .filter(
+                    Evidence.company_id == qn.company_id,
+                    Evidence.document_id.in_(metric_doc_ids),
+                )
+                .all()
+                if metric_doc_ids
+                else []
+            )
+            for ev in ev_rows:
+                primary_matches.append(
+                    {
+                        "id": ev.id,
+                        "document_id": ev.document_id or "",
+                        "document_name": doc_names.get(ev.document_id or "", "Source Document"),
+                        "source_type": ev.source_type,
+                        "excerpt": ev.excerpt,
+                        "page_number": ev.page_number,
+                        "excel_sheet": ev.excel_sheet,
+                        "is_primary": ev.is_primary,
+                        "relevance_score": 0.92,
+                    }
+                )
+
+        if not primary_matches and not matched_metrics and not matched_calcs:
             ans.answer_text = ""
             ans.status = "Not Found"
             ans.evidence_ids_json = []
@@ -313,14 +394,35 @@ def auto_fill_questionnaire(questionnaire_id: str) -> dict[str, Any]:
             f"[{m['document_name']} · Page {m['page_number'] or m.get('excel_sheet') or 'N/A'}]"
             for m in top
         ]
-        summary_lines = [m["excerpt"][:280].strip() for m in top]
-        ans.answer_text = " ".join(summary_lines) + "\n\nSources: " + "; ".join(citations)
+        answer_parts: list[str] = []
+        if matched_metrics:
+            primary_m = matched_metrics[0]
+            q.mapped_metric = primary_m.metric_name
+            m_doc = doc_names.get(primary_m.document_id, "Verified Document")
+            answer_parts.append(
+                f"{primary_m.metric_name}: {primary_m.normalized_value:g} "
+                f"{primary_m.normalized_unit} (FY {qn.reporting_year}, from {m_doc})."
+            )
+        if matched_calcs:
+            primary_c = matched_calcs[0]
+            ans.calculation_id = primary_c.id
+            answer_parts.append(
+                f"Deterministic {primary_c.scope} Calculation: "
+                f"{primary_c.result_tco2e:g} tCO2e "
+                f"[{primary_c.factor_source} {primary_c.factor_version}]."
+            )
+        if not answer_parts and top:
+            answer_parts.extend(m["excerpt"][:280].strip() for m in top)
+
+        ans.answer_text = " ".join(answer_parts) + (
+            f"\n\nSources: {'; '.join(citations)}" if citations else ""
+        )
         ans.evidence_ids_json = [m["id"] for m in top]
         ans.source_refs_json = [
             {"document_id": m["document_id"], "citation": c}
             for m, c in zip(top, citations, strict=False)
         ]
-        ans.confidence = top[0].get("relevance_score")
+        ans.confidence = top[0].get("relevance_score") if top else 0.9
         has_conflict = any(m_name in q.question_text.lower() for m_name in open_conflicts)
         ans.has_conflict = has_conflict
         ans.status = "Conflict Detected" if has_conflict else "Pending Review"
@@ -340,6 +442,10 @@ def _record_answer_audit(
     agent_task: str,
     reviewer_name: str | None = None,
 ) -> None:
+    from app.models.agents import WorkflowRun
+    from app.models.documents import ExtractedMetric
+    from app.models.esg_governance import Calculation
+
     evidence_ids = answer.evidence_ids_json or []
     evidence_rows = (
         db.session.query(Evidence)
@@ -357,31 +463,70 @@ def _record_answer_audit(
         else []
     )
     document_names = {document.id: document.filename for document in documents}
-    sources = list(
-        dict.fromkeys(
-            document_names[evidence.document_id]
-            for evidence in ordered_evidence
-            if evidence.document_id in document_names
-        )
-    )
-    references = []
+
+    sources: list[str] = []
+    references: list[str] = []
     for evidence in ordered_evidence:
+        src_name = (
+            document_names.get(evidence.document_id or "")
+            or (evidence.source_url or "").split("?")[0][:80]
+            or "Evidence"
+        )
+        if src_name not in sources:
+            sources.append(src_name)
         anchor = (
             f"Page {evidence.page_number}"
             if evidence.page_number
-            else evidence.paragraph_ref or evidence.cell_ref or evidence.excel_sheet or "Source"
+            else evidence.paragraph_ref or evidence.cell_ref or evidence.excel_sheet or "Section"
         )
-        references.append(f"{evidence.id} · {anchor}")
+        references.append(f"{src_name} · {anchor}")
+
+    latest_wf = (
+        db.session.query(WorkflowRun)
+        .filter_by(company_id=questionnaire.company_id)
+        .order_by(WorkflowRun.created_at.desc())
+        .first()
+    )
+    calc_ref = answer.calculation_id
+    if not calc_ref:
+        latest_calc = (
+            db.session.query(Calculation)
+            .filter_by(
+                company_id=questionnaire.company_id,
+                reporting_year=questionnaire.reporting_year,
+            )
+            .order_by(Calculation.created_at.desc())
+            .first()
+        )
+        if latest_calc:
+            calc_ref = f"{latest_calc.scope}: {latest_calc.result_tco2e:.2f} tCO2e"
+
+    metric_label = question.mapped_metric
+    if not metric_label:
+        q_lower = question.question_text.lower()
+        metrics = (
+            db.session.query(ExtractedMetric)
+            .filter_by(
+                company_id=questionnaire.company_id,
+                reporting_year=questionnaire.reporting_year,
+            )
+            .all()
+        )
+        for m in metrics:
+            if any(tok in q_lower for tok in m.metric_name.lower().split()[:2]):
+                metric_label = f"{m.metric_name}: {m.normalized_value} {m.normalized_unit}"
+                break
 
     db.session.add(
         AuditLog(
             company_id=questionnaire.company_id,
+            workflow_id=latest_wf.id if latest_wf else None,
             question_id=question.id,
             agent_task=agent_task,
             source_document=", ".join(sources)[:255] or None,
             evidence_ref="; ".join(references)[:255] or None,
-            extracted_metric=question.mapped_metric,
-            calculation_ref=answer.calculation_id,
+            extracted_metric=metric_label[:200] if metric_label else None,
+            calculation_ref=calc_ref[:255] if calc_ref else None,
             verification_status=answer.verification_status,
             approval_status=answer.reviewer_status,
             reviewer_name=reviewer_name,

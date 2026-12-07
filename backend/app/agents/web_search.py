@@ -116,7 +116,7 @@ class WebSearchAgent(BaseAgent):
         if not 1 <= max_results <= 20:
             raise ValueError("max_results must be an integer from 1 to 20")
 
-        timeout = max(1, int(os.getenv("WEB_SEARCH_TIMEOUT_SECONDS", "12")))
+        timeout = max(1, int(os.getenv("WEB_SEARCH_TIMEOUT_SECONDS", "5")))
         api_key = os.getenv("TAVILY_API_KEY", "").strip()
         if api_key:
             response = requests.post(

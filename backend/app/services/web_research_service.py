@@ -57,7 +57,7 @@ def store_scraped_results(
             clean_blocks = [
                 " ".join(excerpt.split())[:1500]
                 for excerpt in page_blocks
-                if isinstance(excerpt, str) and excerpt.strip()
+                if isinstance(excerpt, str) and len(" ".join(excerpt.split())) >= 25
             ]
             pending_lookups = list(set(clean_blocks) - checked_excerpts)
             for offset in range(0, len(pending_lookups), 200):

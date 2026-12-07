@@ -6,7 +6,7 @@ import { DocumentTable, DocumentUploader } from '@/components/documents';
 import { PageHeader } from '@/components/layout';
 import { useToast } from '@/hooks/useToast';
 import { useWorkspace } from '@/hooks/useWorkspace';
-import { documentsService } from '@/services/esgServices';
+import { aiOperationsService, documentsService } from '@/services/esgServices';
 
 export function DocumentsPage() {
   const { selectedCompanyId, reportingYear } = useWorkspace();
@@ -44,7 +44,25 @@ export function DocumentsPage() {
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['documents'] });
-      notify({ type: 'success', title: 'Documents Uploaded & Queued for Extraction' });
+      void queryClient.invalidateQueries({ queryKey: ['metrics'] });
+      void queryClient.invalidateQueries({ queryKey: ['evidence'] });
+      void aiOperationsService
+        .startWorkflow({
+          company_id: selectedCompanyId,
+          objective: `Process newly uploaded ESG document(s) for FY ${reportingYear}`,
+          reporting_year: reportingYear,
+          source_urls: [],
+          report_format: 'PDF',
+        })
+        .then(() => {
+          void queryClient.invalidateQueries({ queryKey: ['workflows'] });
+          void queryClient.invalidateQueries({ queryKey: ['agents'] });
+        })
+        .catch(() => undefined);
+      notify({
+        type: 'success',
+        title: 'Documents Uploaded & 12-Agent Pipeline Triggered',
+      });
     },
     onError: (err: Error) => {
       notify({ type: 'error', title: 'Upload Failed', description: err.message });

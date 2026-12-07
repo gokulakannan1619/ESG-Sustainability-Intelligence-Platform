@@ -643,12 +643,13 @@ def test_12_agents_and_langgraph_recoverable_failure_and_resume(tmp_path: Path, 
             "research",
             "rag",
         ]
-        assert failed_wf.tool_calls == 0
+        assert failed_wf.tool_calls == 8
         assert failed_wf.token_usage is None
 
         resumed_wf = resume_workflow_run(failed_wf.id, reporting_year=2025)
         assert resumed_wf.status == "completed"
         assert resumed_wf.retry_count == 1
+        assert resumed_wf.tool_calls == 12
         completed_after = [
             cp["step_name"] for cp in resumed_wf.checkpoints_json if cp["status"] == "completed"
         ]

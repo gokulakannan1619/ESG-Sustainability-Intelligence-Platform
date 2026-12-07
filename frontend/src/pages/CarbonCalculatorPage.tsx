@@ -200,7 +200,17 @@ export function CarbonCalculatorPage() {
             <label className="block text-xs font-medium text-text-main">Emission Factor</label>
             <select
               value={factorId}
-              onChange={(e) => setFactorId(e.target.value)}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                setFactorId(nextId);
+                const chosen = availableFactors.find((f) => f.id === nextId);
+                if (chosen) {
+                  setCategory(chosen.category);
+                  if (convertForPreview(1, activityUnit, chosen.activity_unit) === null) {
+                    setActivityUnit(chosen.activity_unit);
+                  }
+                }
+              }}
               className="mt-1 h-9 w-full rounded-lg border border-border bg-card px-2.5 text-sm"
             >
               <option value="">Select versioned factor...</option>
@@ -231,7 +241,7 @@ export function CarbonCalculatorPage() {
               </strong>
             </span>
             <Button
-              disabled={!factorId || activityData <= 0}
+              disabled={!factorId || activityData <= 0 || convertedActivity === null}
               loading={runMutation.isPending}
               onClick={() => runMutation.mutate()}
             >

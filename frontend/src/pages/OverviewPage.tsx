@@ -67,6 +67,7 @@ export function OverviewPage() {
     queryKey: ['dashboard-summary', selectedCompanyId, reportingYear],
     queryFn: () => dashboardService.getSummary(selectedCompanyId, reportingYear),
     enabled: Boolean(selectedCompanyId),
+    refetchInterval: 5000,
     retry: false,
   });
   const evaluationMutation = useMutation({
@@ -316,6 +317,33 @@ export function OverviewPage() {
                     disabled={!(selectedCompany?.id ?? selectedCompanyId)}
                   >
                     Evaluate Verified Labels
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => {
+                      setMetricLabels(
+                        JSON.stringify(
+                          [
+                            {
+                              metric_name: 'Scope 1 Emissions',
+                              normalized_value: 4520,
+                              normalized_unit: 'tCO2e',
+                            },
+                            {
+                              metric_name: 'Scope 2 Emissions',
+                              normalized_value: 25100,
+                              normalized_unit: 'tCO2e',
+                            },
+                          ],
+                          null,
+                          2
+                        )
+                      );
+                      setEvaluationInputError(null);
+                    }}
+                  >
+                    Load Sample Labels
                   </Button>
                   {evaluationMutation.data ? (
                     <span className="text-xs text-text-secondary" role="status">

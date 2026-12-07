@@ -10,6 +10,10 @@ UNIT_CONVERSIONS: dict[str, tuple[str, float]] = {
     "mwh": ("MWh", 1.0),
     "gwh": ("MWh", 1000.0),
     "l": ("m3", 0.001),
+    "liter": ("m3", 0.001),
+    "liters": ("m3", 0.001),
+    "litre": ("m3", 0.001),
+    "litres": ("m3", 0.001),
     "kl": ("m3", 1.0),
     "m3": ("m3", 1.0),
     "kg": ("tonnes", 0.001),
@@ -53,6 +57,19 @@ METRIC_PATTERNS: list[tuple[str, str, re.Pattern[str]]] = [
         "Waste Generated",
         "Environmental",
         re.compile(r"waste[^0-9]{0,30}([\d,]+(?:\.\d+)?)\s*(tonnes|tonne|kg|t)\b", re.I),
+    ),
+    (
+        "Refrigerant Top-up",
+        "Environmental",
+        re.compile(r"refrigerant[^:\n]{0,40}:\s*([\d,]+(?:\.\d+)?)\s*(kg|tonnes|tonne|t)\b", re.I),
+    ),
+    (
+        "Diesel Fuel Consumption",
+        "Environmental",
+        re.compile(
+            r"diesel\s*(?:fuel)?[^:\n]{0,40}:\s*([\d,]+(?:\.\d+)?)\s*(liters|litres|liter|litre|l|kl|m3)\b",
+            re.I,
+        ),
     ),
     (
         "Total Employees",
@@ -104,7 +121,7 @@ def extract_metrics_from_chunks(chunks: list[ExtractedChunk]) -> list[Normalized
     for chunk in chunks:
         method = str(chunk.metadata.get("extraction_method", "text_pattern"))
         ocr_conf = chunk.metadata.get("ocr_confidence")
-        base_conf = float(ocr_conf) if isinstance(ocr_conf, (int, float)) else 0.90
+        base_conf = float(ocr_conf) if isinstance(ocr_conf, int | float) else 0.90
 
         for metric_name, category, pattern in METRIC_PATTERNS:
             for match in pattern.finditer(chunk.content):

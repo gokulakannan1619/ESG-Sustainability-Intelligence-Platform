@@ -123,6 +123,7 @@ class BaseAgent(ABC):
                 agent_name=self.name,
                 message=str(data.get("summary", f"{self.name} completed")),
                 level="INFO",
+                tool_name=self.tools[0] if self.tools else None,
                 duration_ms=duration_ms,
                 tokens_used=tokens_used,
                 retry_number=retry_number,

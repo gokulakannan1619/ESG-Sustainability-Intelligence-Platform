@@ -8,13 +8,15 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
-from urllib.request import urlopen
+from urllib.request import ProxyHandler, build_opener
+
+_LOCAL_OPENER = build_opener(ProxyHandler({}))
 
 
 def _probe(url: str) -> tuple[int | None, float, str | None]:
     started = time.perf_counter()
     try:
-        with urlopen(url, timeout=10) as response:
+        with _LOCAL_OPENER.open(url, timeout=10) as response:
             response.read()
             return response.status, (time.perf_counter() - started) * 1000, None
     except HTTPError as exc:
