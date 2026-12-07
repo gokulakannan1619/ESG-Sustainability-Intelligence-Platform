@@ -5,6 +5,11 @@ databases:
     user: esg_user
 
 services:
+  - type: keyvalue
+    name: esg-intelligence-redis
+    plan: free
+    ipAllowList: []
+
   - type: web
     name: esg-intelligence-api
     runtime: python
@@ -13,10 +18,8 @@ services:
     buildCommand: pip install -r requirements.txt
     startCommand: >-
       python -m flask --app run db upgrade &&
-      python -m flask --app run create-admin &&
       python -m flask --app run seed-indian-companies &&
-      gunicorn --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 120 run:app
-    healthCheckPath: /api/v1/health
+      gunicorn --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 120 run:app
     envVars:
       - key: PYTHON_VERSION
         value: "3.11.11"
@@ -38,6 +41,13 @@ services:
         generateValue: true
       - key: JWT_SECRET_KEY
         generateValue: true
+      - key: DOCUMENT_ENCRYPTION_KEY
+        generateValue: true
+      - key: RATELIMIT_STORAGE_URI
+        fromService:
+          type: keyvalue
+          name: esg-intelligence-redis
+          property: connectionString
       - key: DATABASE_URL
         fromDatabase:
           name: esg-intelligence-db

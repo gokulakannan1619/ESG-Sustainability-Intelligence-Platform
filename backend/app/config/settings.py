@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import base64
+import hashlib
 import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from cryptography.fernet import Fernet
 from dotenv import load_dotenv
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -15,6 +18,18 @@ def _normalize_database_url(url: str) -> str:
     if url.startswith("postgres://"):
         return "postgresql://" + url[len("postgres://") :]
     return url
+
+
+def _normalize_fernet_key(raw_key: str) -> str:
+    key = raw_key.strip()
+    if not key:
+        return ""
+    try:
+        Fernet(key.encode("ascii"))
+        return key
+    except Exception:
+        digest = hashlib.sha256(key.encode("utf-8")).digest()
+        return base64.urlsafe_b64encode(digest).decode("ascii")
 
 
 @dataclass(frozen=True)
@@ -38,7 +53,7 @@ class AppSettings:
     force_https: bool = os.getenv("FORCE_HTTPS", "0") == "1"
     rate_limit_storage_uri: str = os.getenv("RATELIMIT_STORAGE_URI", "memory://")
     mysql_ssl_ca: str = os.getenv("MYSQL_SSL_CA", "")
-    document_encryption_key: str = os.getenv("DOCUMENT_ENCRYPTION_KEY", "")
+    document_encryption_key: str = _normalize_fernet_key(os.getenv("DOCUMENT_ENCRYPTION_KEY", ""))
     trusted_proxy_hops: int = int(os.getenv("TRUSTED_PROXY_HOPS", "0"))
 
     sqlalchemy_database_uri: str = _normalize_database_url(

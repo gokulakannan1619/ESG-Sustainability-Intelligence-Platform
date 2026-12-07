@@ -56,11 +56,13 @@ def create_app(config_overrides: dict[str, object] | None = None) -> Flask:
             raise RuntimeError("Production requires secure cookies and HTTPS enforcement")
         if not encryption_key:
             raise RuntimeError("Production requires DOCUMENT_ENCRYPTION_KEY for uploaded documents")
-        if not app.config.get("MYSQL_SSL_CA"):
-            raise RuntimeError("Production requires MYSQL_SSL_CA for encrypted MySQL connections")
         database_uri = str(app.config.get("SQLALCHEMY_DATABASE_URI", ""))
-        if "root:password@" in database_uri or not database_uri.startswith("mysql"):
-            raise RuntimeError("Production requires a configured MySQL DATABASE_URL")
+        is_mysql = database_uri.startswith("mysql")
+        is_postgres = database_uri.startswith("postgresql")
+        if "root:password@" in database_uri or not (is_mysql or is_postgres):
+            raise RuntimeError("Production requires a configured MySQL or PostgreSQL DATABASE_URL")
+        if is_mysql and not app.config.get("MYSQL_SSL_CA"):
+            raise RuntimeError("Production requires MYSQL_SSL_CA for encrypted MySQL connections")
     trusted_proxy_hops = int(app.config.get("TRUSTED_PROXY_HOPS", 0))
     if trusted_proxy_hops > 0:
         app.wsgi_app = ProxyFix(  # type: ignore[method-assign]
