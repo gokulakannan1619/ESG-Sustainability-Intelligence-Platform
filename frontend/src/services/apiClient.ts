@@ -12,6 +12,7 @@ declare module 'axios' {
   interface InternalAxiosRequestConfig {
     _authRetry?: boolean;
     _csrfRetry?: boolean;
+    _gatewayRetryCount?: number;
   }
 }
 
@@ -150,11 +151,26 @@ apiClient.interceptors.response.use(
       return apiClient(config);
     }
 
+    const status = error.response?.status;
+    if (
+      status &&
+      [502, 503, 504].includes(status) &&
+      config &&
+      (config._gatewayRetryCount ?? 0) < 2
+    ) {
+      const attempt = (config._gatewayRetryCount ?? 0) + 1;
+      config._gatewayRetryCount = attempt;
+      await new Promise((resolve) => setTimeout(resolve, attempt * 1500));
+      return apiClient(config);
+    }
+
     const message =
-      error.response?.data?.message ??
-      error.response?.data?.error ??
-      error.message ??
-      'Request failed';
+      status && [502, 503, 504].includes(status)
+        ? `Backend service is waking up or temporarily unavailable (HTTP ${status}). Please wait a few seconds and try again.`
+        : (error.response?.data?.message ??
+          error.response?.data?.error ??
+          error.message ??
+          'Request failed');
     return Promise.reject(
       new ApiClientError(message, error.response?.status, error.response?.data?.details)
     );

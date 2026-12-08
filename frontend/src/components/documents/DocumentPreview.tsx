@@ -23,6 +23,14 @@ export function DocumentPreview({ document, anchorLabel }: DocumentPreviewProps)
       return;
     }
 
+    if (document.status === 'failed' && document.error_message) {
+      setPreviewUrl(null);
+      setPreviewMime('');
+      setLoadingPreview(false);
+      setPreviewError(document.error_message);
+      return;
+    }
+
     let cancelled = false;
     let objectUrl: string | null = null;
     setLoadingPreview(true);

@@ -118,6 +118,7 @@ def _make_node(step_name: str):
                 "company_name": company_name,
                 "max_results": 3,
                 "urls": state.get("source_urls", []),
+                "allow_unavailable": state.get("fail_on_step") != "web_search",
             }
         elif step_name == "report_generation":
             payload = {"format": state.get("report_format", "PDF")}

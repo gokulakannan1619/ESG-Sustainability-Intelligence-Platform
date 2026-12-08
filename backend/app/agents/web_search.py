@@ -144,7 +144,7 @@ class WebSearchAgent(BaseAgent):
             try:
                 search_results = _search_duckduckgo(query, max_results, timeout)
             except (PublicSearchUnavailableError, requests.RequestException) as exc:
-                if not candidate_urls:
+                if not candidate_urls and not agent_input.payload.get("allow_unavailable"):
                     raise RuntimeError(
                         f"Public web search is unavailable: {exc}. "
                         "Configure TAVILY_API_KEY or supply public source URLs."
@@ -153,6 +153,8 @@ class WebSearchAgent(BaseAgent):
                     "summary": (
                         f"Public search unavailable ({exc}); proceeding with "
                         f"{len(candidate_urls)} supplied URL(s)"
+                        if candidate_urls
+                        else "Public web search unavailable; continuing 12-agent pipeline with local company documents and evidence"
                     ),
                     "search_available": False,
                     "search_provider": provider,
