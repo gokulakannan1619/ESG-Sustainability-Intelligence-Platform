@@ -1,0 +1,79 @@
+services:
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_PASSWORD:-esg_root_pass}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-esg_intelligence_db}
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_PASSWORD:-esg_root_pass}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      FLASK_ENV: ${FLASK_ENV:-development}
+      FLASK_DEBUG: ${FLASK_DEBUG:-0}
+      BACKEND_HOST: 0.0.0.0
+      BACKEND_PORT: 5001
+      PORT: 5001
+      DATABASE_URL: mysql+pymysql://root:${MYSQL_PASSWORD:-esg_root_pass}@mysql:3306/${MYSQL_DATABASE:-esg_intelligence_db}
+      RATELIMIT_STORAGE_URI: redis://redis:6379/0
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://localhost:3000}
+      SECRET_KEY: ${SECRET_KEY:-local-docker-secret-key-change-in-prod-32chars}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-local-docker-jwt-key-change-in-prod-32chars}
+      COOKIE_SECURE: ${COOKIE_SECURE:-0}
+      COOKIE_SAMESITE: ${COOKIE_SAMESITE:-Lax}
+      FORCE_HTTPS: ${FORCE_HTTPS:-0}
+      UPLOAD_DIR: /app/storage/uploads
+      PROCESSED_DIR: /app/storage/processed
+      REPORTS_DIR: /app/storage/reports
+      CHROMA_PERSIST_DIR: /app/vector_store/chroma
+      DATASET_DIR: /app/data
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+    ports:
+      - "5001:5001"
+    volumes:
+      - ./storage:/app/storage
+      - ./vector_store:/app/vector_store
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:5001/api/v1}
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "5173:80"
+
+volumes:
+  mysql_data:

@@ -47,7 +47,8 @@ Open two terminals in the project root:
 **Terminal 1 — Backend (`http://127.0.0.1:5001`)**:
 ```powershell
 cd backend
-.\.venv\Scripts\python.exe run.py
+
+
 ```
 
 **Terminal 2 — Frontend (`http://localhost:5173`)**:
@@ -57,6 +58,18 @@ npm install
 npm run dev
 ```
 Open `http://localhost:5173/` in your browser.
+
+### 5. Docker & Cloud Deployment
+- **Full Stack with Docker Compose** (MySQL 8, Redis, Backend, Frontend):
+  ```powershell
+  docker compose up --build -d
+  ```
+- **Single-Container Unified Image** (React SPA + Flask/Gunicorn API on port `5001`, suitable for Render Docker, Cloud Run, AWS ECS/App Runner, or Azure Container Apps):
+  ```powershell
+  docker build -t esg-intelligence-ai .
+  docker run -p 5001:5001 --env-file backend\.env esg-intelligence-ai
+  ```
+- **Render Blueprint**: Configured in [render.yaml](./render.yaml).
 
 ## What Was Built & Fixed
 - **Multi-Company Data Isolation**: Replaced single-company defaults with full company-scoped queries across all **10 Indian-based companies** (plus any new company created via UI or Workflows).
