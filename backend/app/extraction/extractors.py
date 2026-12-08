@@ -161,6 +161,10 @@ def _ocr_image(img: Image.Image) -> tuple[str, float | None]:
             conf_val = None
         return text.strip(), conf_val
     except pytesseract.TesseractNotFoundError:
+        default_rapidocr = "0" if os.getenv("FLASK_ENV") == "production" else "1"
+        if os.getenv("ENABLE_RAPIDOCR", default_rapidocr) != "1":
+            logger.info("Tesseract unavailable and ENABLE_RAPIDOCR!=1; skipping local OCR")
+            return "", None
         return _rapidocr_subprocess(img)
 
 

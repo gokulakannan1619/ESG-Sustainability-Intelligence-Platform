@@ -37,6 +37,8 @@ services:
         value: "1"
       - key: DOCUMENT_PROCESSING_ASYNC
         value: "1"
+      - key: ENABLE_RAPIDOCR
+        value: "0"
       - key: CORS_ORIGINS
         value: https://esg-intelligence-web.onrender.com,https://esg-intelligence-web-uvwo.onrender.com
       - key: SECRET_KEY
