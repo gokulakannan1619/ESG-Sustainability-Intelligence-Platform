@@ -39,6 +39,7 @@ export const apiClient = axios.create({
 let refreshInProgress: Promise<void> | null = null;
 let csrfTokenPromise: Promise<string> | null = null;
 let memoryAccessToken: string | null = null;
+let sessionEpoch = 0;
 
 const ACCESS_TOKEN_KEY = 'esg_access_token';
 
@@ -53,6 +54,9 @@ export function getAuthAccessToken(): string | null {
 }
 
 export function setAuthAccessToken(token: string | null): void {
+  if (token) {
+    sessionEpoch += 1;
+  }
   memoryAccessToken = token;
   try {
     if (token) {
@@ -92,7 +96,7 @@ async function ensureCsrfToken(): Promise<string> {
 
 apiClient.interceptors.request.use(async (config) => {
   const bearerToken = getAuthAccessToken();
-  if (bearerToken && !config.headers.has('Authorization')) {
+  if (bearerToken) {
     config.headers.set('Authorization', `Bearer ${bearerToken}`);
   }
   const method = config.method?.toUpperCase();
@@ -110,6 +114,7 @@ apiClient.interceptors.response.use(
     const authPath = config?.url?.includes('/auth/login') || config?.url?.includes('/auth/refresh');
     if (error.response?.status === 401 && config && !config._authRetry && !authPath) {
       config._authRetry = true;
+      const requestEpoch = sessionEpoch;
       try {
         if (!refreshInProgress) {
           refreshInProgress = apiClient
@@ -126,8 +131,10 @@ apiClient.interceptors.response.use(
         await refreshInProgress;
         return apiClient(config);
       } catch {
-        setAuthAccessToken(null);
-        window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
+        if (requestEpoch === sessionEpoch) {
+          setAuthAccessToken(null);
+          window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
+        }
       }
     }
 

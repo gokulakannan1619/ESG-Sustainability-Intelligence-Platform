@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AUTH_EXPIRED_EVENT,
   authService,
@@ -10,16 +10,17 @@ import type { UserAccount } from '@/types/esg';
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<UserAccount | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const manualAuthRef = useRef(false);
 
   useEffect(() => {
     let active = true;
     void authService
       .me()
       .then((currentUser) => {
-        if (active) setUser(currentUser);
+        if (active && !manualAuthRef.current) setUser(currentUser);
       })
       .catch(() => {
-        if (active) setUser(null);
+        if (active && !manualAuthRef.current) setUser(null);
       })
       .finally(() => {
         if (active) setIsLoading(false);
@@ -33,10 +34,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const login = useCallback(async (payload: LoginPayload) => {
-    setUser(await authService.login(payload));
+    const loggedInUser = await authService.login(payload);
+    manualAuthRef.current = true;
+    setUser(loggedInUser);
   }, []);
 
   const logout = useCallback(async () => {
+    manualAuthRef.current = true;
     await authService.logout();
     setUser(null);
   }, []);
