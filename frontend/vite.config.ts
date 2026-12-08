@@ -4,7 +4,7 @@ import path from 'node:path';
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_');
-  const apiUrl = new URL(env.VITE_API_BASE_URL ?? 'http://localhost:5001/api/v1', 'http://localhost');
+  const apiUrl = new URL(env.VITE_API_BASE_URL || '/api/v1', 'http://localhost');
   const scriptPolicy =
     mode === 'development' ? "'self' 'unsafe-eval' 'unsafe-inline'" : "'self'";
   const contentSecurityPolicy = [
