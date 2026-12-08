@@ -30,7 +30,19 @@ export function DocumentTable({
       {
         accessorKey: 'status',
         header: 'Status',
-        cell: ({ row }) => <StatusBadge label={row.original.status} />,
+        cell: ({ row }) => (
+          <div className="space-y-1">
+            <StatusBadge label={row.original.status} />
+            {row.original.status === 'failed' && row.original.error_message ? (
+              <p
+                className="max-w-xs truncate text-xs text-red-600"
+                title={row.original.error_message}
+              >
+                {row.original.error_message}
+              </p>
+            ) : null}
+          </div>
+        ),
       },
       {
         accessorKey: 'progress_pct',

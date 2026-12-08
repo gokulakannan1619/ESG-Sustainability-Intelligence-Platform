@@ -44,7 +44,9 @@ export function DocumentsPage() {
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['documents'] });
+      void queryClient.invalidateQueries({ queryKey: ['esg-metrics'] });
       void queryClient.invalidateQueries({ queryKey: ['metrics'] });
+      void queryClient.invalidateQueries({ queryKey: ['conflicts'] });
       void queryClient.invalidateQueries({ queryKey: ['evidence'] });
       void aiOperationsService
         .startWorkflow({
@@ -73,6 +75,9 @@ export function DocumentsPage() {
     mutationFn: (id: string) => documentsService.retry(id),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['documents'] });
+      void queryClient.invalidateQueries({ queryKey: ['esg-metrics'] });
+      void queryClient.invalidateQueries({ queryKey: ['conflicts'] });
+      void queryClient.invalidateQueries({ queryKey: ['evidence'] });
       notify({ type: 'info', title: 'Reprocessing Queued' });
     },
     onError: (err: Error) => {

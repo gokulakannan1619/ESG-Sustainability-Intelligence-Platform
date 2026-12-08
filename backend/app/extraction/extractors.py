@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -12,6 +13,8 @@ import pdfplumber
 import pytesseract
 from docx import Document as DocxDocument
 from PIL import Image
+
+logger = logging.getLogger(__name__)
 
 tesseract_cmd = os.getenv("TESSERACT_CMD")
 if tesseract_cmd and Path(tesseract_cmd).exists():
@@ -119,15 +122,24 @@ def _rapidocr_subprocess(img: Image.Image) -> tuple[str, float | None]:
             [sys.executable, "-c", script, str(tmp_path)],
             capture_output=True,
             text=True,
-            timeout=60,
+            timeout=90,
             check=False,
         )
         if proc.returncode == 0 and proc.stdout.strip():
             payload = json.loads(proc.stdout.strip().splitlines()[-1])
             return str(payload.get("text", "")), payload.get("conf")
+        stderr_snippet = (proc.stderr or "").strip()[:300]
+        logger.warning(
+            "RapidOCR subprocess exited with code %s: %s",
+            proc.returncode,
+            stderr_snippet,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"OCR subprocess failed (exit {proc.returncode}): {stderr_snippet}")
         return "", None
-    except Exception:
-        return "", None
+    except subprocess.TimeoutExpired as exc:
+        logger.warning("RapidOCR subprocess timed out after 90s")
+        raise RuntimeError("OCR processing timed out") from exc
     finally:
         tmp_path.unlink(missing_ok=True)
 
@@ -181,8 +193,8 @@ def _extract_ocr_file(file_path: Path, is_pdf: bool) -> ExtractionResult:
                         idx += 1
                 meta = {"page_count": page_count, "extractor": "scanned_pdf_ocr"}
         else:
-            img = Image.open(file_path)
-            text, conf = _ocr_image(img)
+            with Image.open(file_path) as img:
+                text, conf = _ocr_image(img)
             if text:
                 chunks.append(
                     ExtractedChunk(

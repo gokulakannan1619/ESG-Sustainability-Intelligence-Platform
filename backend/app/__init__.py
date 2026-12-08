@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import importlib
+import os
+import sys
 from pathlib import Path
 
 import click
@@ -192,5 +194,15 @@ def create_app(config_overrides: dict[str, object] | None = None) -> Flask:
             if asset_path and candidate.is_file() and frontend_dist.resolve() in candidate.parents:
                 return send_from_directory(frontend_dist, asset_path)
             return send_from_directory(frontend_dist, "index.html")
+
+    cli_commands = {"db", "seed-indian-companies", "process-indian-companies", "create-admin"}
+    if (
+        not app.testing
+        and os.getenv("AUTO_SEED_INDIAN_COMPANIES", "1") == "1"
+        and not any(arg in cli_commands for arg in sys.argv)
+    ):
+        from app.services.seed_service import ensure_indian_companies_processed_async
+
+        ensure_indian_companies_processed_async(app)
 
     return app

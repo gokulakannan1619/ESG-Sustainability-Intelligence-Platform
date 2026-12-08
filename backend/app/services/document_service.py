@@ -23,6 +23,7 @@ from app.extraction.normalizer import extract_metrics_from_chunks
 from app.models.documents import Document, DocumentChunk, Evidence, ExtractedMetric
 from app.models.identity import Company, Facility
 from app.rag.hybrid_rag import HybridRAGEngine, IndexedDocumentChunk
+from app.services.conflict_service import detect_metric_conflicts
 from app.services.file_encryption import encrypt_document, read_document
 
 logger = logging.getLogger(__name__)
@@ -182,6 +183,7 @@ def process_stored_document(doc: Document) -> Document:
                 temporary_path.unlink(missing_ok=True)
         doc.metadata_json = result.metadata
         doc.progress_pct = 55
+        db.session.commit()
 
         # Clear prior chunks/metrics if retrying
         db.session.query(DocumentChunk).filter_by(document_id=doc.id).delete()
@@ -300,6 +302,14 @@ def process_stored_document(doc: Document) -> Document:
         doc.status = "processed"
         doc.progress_pct = 100
         db.session.commit()
+        try:
+            detect_metric_conflicts(doc.company_id, doc.reporting_year)
+        except Exception:
+            logger.warning(
+                "Conflict detection failed after processing document %s",
+                document_id,
+                exc_info=True,
+            )
     except Exception as exc:
         logger.exception("Document processing failed for document %s", document_id)
         db.session.rollback()

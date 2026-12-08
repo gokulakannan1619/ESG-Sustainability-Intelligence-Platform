@@ -39,21 +39,6 @@ def detect_metric_conflicts(company_id: str, reporting_year: int) -> list[Confli
             if not (unit_mismatch or value_difference > 1e-4 or quality_mismatch):
                 continue
 
-            existing = (
-                db.session.query(Conflict)
-                .filter_by(
-                    company_id=company_id,
-                    metric_name=first.metric_name,
-                    reporting_year=reporting_year,
-                )
-                .first()
-            )
-            if existing:
-                created_or_existing.append(existing)
-                break
-
-            ev_left = _evidence_for_metric(first)
-            ev_right = _evidence_for_metric(other)
             differences = []
             if unit_mismatch:
                 differences.append(
@@ -66,6 +51,24 @@ def detect_metric_conflicts(company_id: str, reporting_year: int) -> list[Confli
                 differences.append(
                     f"Data quality differs: {first.data_quality} vs {other.data_quality}"
                 )
+
+            existing = (
+                db.session.query(Conflict)
+                .filter_by(
+                    company_id=company_id,
+                    metric_name=first.metric_name,
+                    reporting_year=reporting_year,
+                )
+                .first()
+            )
+            if existing:
+                if existing.status == "Open":
+                    existing.difference_summary = "; ".join(differences)[:255]
+                created_or_existing.append(existing)
+                break
+
+            ev_left = _evidence_for_metric(first)
+            ev_right = _evidence_for_metric(other)
 
             conflict = Conflict(
                 company_id=company_id,

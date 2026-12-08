@@ -69,6 +69,17 @@ def retry_document(document_id: str):
     if not doc:
         raise NotFoundError(f"Document {document_id} not found")
     check_company_access(doc.company_id)
+    if not doc.storage_path or not Path(doc.storage_path).exists():
+        doc.status = "failed"
+        doc.progress_pct = 0
+        doc.error_message = "File missing after server restart — please re-upload"
+        db.session.commit()
+        raise AppError(
+            "Uploaded file is no longer available on disk (e.g. after a server restart). "
+            "Please re-upload the document.",
+            status_code=400,
+            error_code="file_missing",
+        )
     if current_app.config.get("DOCUMENT_PROCESSING_ASYNC", True):
         queue_document_processing(document_id, current_app._get_current_object())  # type: ignore[attr-defined]
         return jsonify(serialize_document(doc)), 202

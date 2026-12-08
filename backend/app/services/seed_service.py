@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -345,7 +348,10 @@ def _make_csv_upload(filename: str, content: str) -> FileStorage:
     )
 
 
-def process_indian_companies(dataset_dir: str) -> dict[str, Any]:
+def process_indian_companies(
+    dataset_dir: str,
+    skip_web_scrape: bool = False,
+) -> dict[str, Any]:
     """Run real extraction, RAG, calculation, compliance, conflict, questionnaire,
     report, and workflow pipelines for all 10 Indian-based companies."""
     seed_summary = seed_indian_companies()
@@ -522,7 +528,7 @@ def process_indian_companies(dataset_dir: str) -> dict[str, Any]:
                     f"Execute FY 2024-25 BRSR & GHG Protocol ESG assessment for {company_name}"
                 ),
                 reporting_year=2025,
-                source_urls=[public_url_by_ticker[ticker]],
+                source_urls=[] if skip_web_scrape else [public_url_by_ticker[ticker]],
                 run_async=False,
             )
 
@@ -644,3 +650,34 @@ def process_indian_companies(dataset_dir: str) -> dict[str, Any]:
         "facilities_seeded": seed_summary["facilities_added"],
         "companies_processed": processed_count,
     }
+
+
+_BACKGROUND_SEED_LOCK = threading.Lock()
+_BACKGROUND_SEED_STARTED = False
+
+
+def ensure_indian_companies_processed_async(flask_app: Any) -> None:
+    """Populate demo documents, metrics, and conflicts in the background if DB has none."""
+    global _BACKGROUND_SEED_STARTED
+    with _BACKGROUND_SEED_LOCK:
+        if _BACKGROUND_SEED_STARTED:
+            return
+        _BACKGROUND_SEED_STARTED = True
+
+    def _run() -> None:
+        time.sleep(2.0)
+        with flask_app.app_context():
+            try:
+                if db.session.query(ExtractedMetric).count() > 0:
+                    return
+                dataset_dir = str(flask_app.config["DATASET_DIR"])
+                process_indian_companies(dataset_dir, skip_web_scrape=True)
+            except Exception:
+                logging.getLogger(__name__).warning(
+                    "Background Indian companies seeding skipped or failed",
+                    exc_info=True,
+                )
+            finally:
+                db.session.remove()
+
+    threading.Thread(target=_run, name="background-indian-seed", daemon=True).start()
