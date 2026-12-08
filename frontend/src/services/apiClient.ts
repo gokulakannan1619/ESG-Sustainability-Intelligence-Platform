@@ -11,6 +11,7 @@ export interface ApiErrorPayload {
 declare module 'axios' {
   interface InternalAxiosRequestConfig {
     _authRetry?: boolean;
+    _csrfRetry?: boolean;
   }
 }
 
@@ -36,6 +37,7 @@ export const apiClient = axios.create({
 });
 
 let refreshInProgress: Promise<void> | null = null;
+let csrfTokenPromise: Promise<string> | null = null;
 
 function csrfCookie(): string | undefined {
   return document.cookie
@@ -44,11 +46,22 @@ function csrfCookie(): string | undefined {
     ?.slice('esg_csrf='.length);
 }
 
+async function fetchCsrfToken(): Promise<string> {
+  if (!csrfTokenPromise) {
+    csrfTokenPromise = apiClient
+      .get<{ csrf_token: string }>('/auth/csrf')
+      .then(({ data }) => data.csrf_token)
+      .finally(() => {
+        csrfTokenPromise = null;
+      });
+  }
+  return csrfTokenPromise;
+}
+
 async function ensureCsrfToken(): Promise<string> {
   const existing = csrfCookie();
   if (existing) return decodeURIComponent(existing);
-  const { data } = await apiClient.get<{ csrf_token: string }>('/auth/csrf');
-  return data.csrf_token;
+  return fetchCsrfToken();
 }
 
 apiClient.interceptors.request.use(async (config) => {
@@ -81,6 +94,18 @@ apiClient.interceptors.response.use(
       } catch {
         window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
       }
+    }
+
+    if (
+      error.response?.status === 403 &&
+      error.response?.data?.message === 'CSRF validation failed' &&
+      config &&
+      !config._csrfRetry
+    ) {
+      config._csrfRetry = true;
+      const freshToken = await fetchCsrfToken();
+      config.headers.set('X-CSRF-Token', freshToken);
+      return apiClient(config);
     }
 
     const message =
