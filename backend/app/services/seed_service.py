@@ -668,7 +668,16 @@ def ensure_indian_companies_processed_async(flask_app: Any) -> None:
         time.sleep(2.0)
         with flask_app.app_context():
             try:
-                if db.session.query(ExtractedMetric).count() > 0:
+                has_metrics = db.session.query(ExtractedMetric).count() > 0
+                failed_web_search_wfs = (
+                    db.session.query(WorkflowRun)
+                    .filter(
+                        WorkflowRun.status == "failed",
+                        WorkflowRun.current_checkpoint == "web_search",
+                    )
+                    .count()
+                )
+                if has_metrics and failed_web_search_wfs == 0:
                     return
                 dataset_dir = str(flask_app.config["DATASET_DIR"])
                 process_indian_companies(dataset_dir, skip_web_scrape=True)

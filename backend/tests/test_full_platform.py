@@ -1007,3 +1007,92 @@ def test_document_upload_returns_accepted_while_processing_is_queued(tmp_path: P
         stored_doc = db.session.get(Document, result["id"])
         assert stored_doc is not None
         assert stored_doc.status == "processing"
+
+
+def test_workflow_completes_when_public_web_search_times_out(tmp_path: Path, monkeypatch):
+    app = _make_app(tmp_path)
+    client = app.test_client()
+    token = _register_and_login(client, "searchfallback@esg.local", "Administrator")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    c_resp = client.post(
+        "/api/v1/companies",
+        headers=headers,
+        json={
+            "name": "Fallback Industries",
+            "industry": "Manufacturing",
+            "location": "Chennai",
+            "reporting_period": "FY 2025",
+            "frameworks": ["BRSR", "GRI"],
+        },
+    )
+    company_id = c_resp.get_json()["id"]
+
+    def failing_search(self, agent_input):
+        raise RuntimeError("Public web search is unavailable: ConnectTimeoutError")
+
+    monkeypatch.setattr("app.agents.web_search.WebSearchAgent.execute", failing_search)
+
+    with app.app_context():
+        wf = start_workflow_run(
+            company_id=company_id,
+            objective="Assess local FY 2025 ESG metrics",
+            reporting_year=2025,
+            source_urls=[],
+            run_async=False,
+        )
+        assert wf.status == "completed"
+        assert wf.error_message is None
+        completed = [cp["step_name"] for cp in wf.checkpoints_json if cp["status"] == "completed"]
+        assert len(completed) == 12
+
+
+def test_retry_document_with_missing_file_returns_clear_error(tmp_path: Path):
+    app = _make_app(tmp_path)
+    client = app.test_client()
+    token = _register_and_login(client, "retryfile@esg.local", "Administrator")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    c_resp = client.post(
+        "/api/v1/companies",
+        headers=headers,
+        json={
+            "name": "Retry Corp",
+            "industry": "Energy",
+            "location": "Mumbai",
+            "reporting_period": "FY 2025",
+            "frameworks": ["BRSR"],
+        },
+    )
+    company_id = c_resp.get_json()["id"]
+
+    up_resp = client.post(
+        "/api/v1/documents/upload",
+        headers=headers,
+        data={
+            "company_id": company_id,
+            "reporting_year": "2025",
+            "file": (
+                io.BytesIO(_build_pdf_bytes("Scope 1 emissions: 42 tCO2e.")),
+                "missing_after_restart.pdf",
+            ),
+        },
+        content_type="multipart/form-data",
+    )
+    assert up_resp.status_code == 201
+    doc_id = up_resp.get_json()["id"]
+
+    with app.app_context():
+        doc = db.session.get(Document, doc_id)
+        assert doc is not None
+        Path(doc.storage_path).unlink(missing_ok=True)
+
+    retry_resp = client.post(f"/api/v1/documents/{doc_id}/retry", headers=headers)
+    assert retry_resp.status_code == 400
+    assert "re-upload" in retry_resp.get_json()["message"]
+
+    with app.app_context():
+        doc = db.session.get(Document, doc_id)
+        assert doc is not None
+        assert doc.status == "failed"
+        assert doc.progress_pct == 0

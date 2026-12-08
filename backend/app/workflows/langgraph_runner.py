@@ -130,23 +130,39 @@ def _make_node(step_name: str):
                 reporting_year=state.get("reporting_year", 2025),
                 payload=payload,
             )
-            output = AGENT_EXECUTOR.run_agent(step_name, agent_input, max_retries=1)
+            max_retries = 0 if step_name == "web_search" and not state.get("source_urls") else 1
+            output = AGENT_EXECUTOR.run_agent(step_name, agent_input, max_retries=max_retries)
+            output_data: dict[str, Any]
             if not output.success:
-                _persist_checkpoint(
-                    wf_id,
-                    step_name,
-                    "failed",
-                    error_msg=output.error,
-                    duration_ms=output.duration_ms,
-                    tokens_used=output.tokens_used,
-                    retry_number=output.retry_number,
-                )
-                return {
-                    **state,
-                    "failed_step": step_name,
-                    "error_message": output.error or "Agent execution failed",
-                }
-            output_data = output.data
+                if step_name == "web_search" and state.get("fail_on_step") != "web_search":
+                    output_data = {
+                        "summary": (
+                            "Public web search unavailable; continuing 12-agent pipeline "
+                            "with local company documents and evidence"
+                        ),
+                        "search_available": False,
+                        "search_provider": "duckduckgo",
+                        "candidate_urls": state.get("source_urls", []),
+                        "discovered_urls": [],
+                        "search_error": output.error,
+                    }
+                else:
+                    _persist_checkpoint(
+                        wf_id,
+                        step_name,
+                        "failed",
+                        error_msg=output.error,
+                        duration_ms=output.duration_ms,
+                        tokens_used=output.tokens_used,
+                        retry_number=output.retry_number,
+                    )
+                    return {
+                        **state,
+                        "failed_step": step_name,
+                        "error_message": output.error or "Agent execution failed",
+                    }
+            else:
+                output_data = output.data
             duration_ms = output.duration_ms
             tokens_used = output.tokens_used
             retry_number = output.retry_number
