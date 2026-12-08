@@ -36,7 +36,7 @@ services:
       - key: TRUSTED_PROXY_HOPS
         value: "1"
       - key: CORS_ORIGINS
-        value: https://esg-intelligence-web.onrender.com
+        value: https://esg-intelligence-web.onrender.com,https://esg-intelligence-web-uvwo.onrender.com
       - key: SECRET_KEY
         generateValue: true
       - key: JWT_SECRET_KEY

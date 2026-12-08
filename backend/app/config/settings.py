@@ -79,6 +79,12 @@ class AppSettings:
 def load_flask_config(overrides: dict[str, object] | None = None) -> dict[str, object]:
     """Build Flask app.config dictionary from AppSettings and optional test overrides."""
     s = AppSettings()
+    cors_list = [origin.strip() for origin in s.cors_origins.split(",") if origin.strip()]
+    if (
+        "https://esg-intelligence-web.onrender.com" in cors_list
+        and "https://esg-intelligence-web-uvwo.onrender.com" not in cors_list
+    ):
+        cors_list.append("https://esg-intelligence-web-uvwo.onrender.com")
     config: dict[str, object] = {
         "APP_NAME": s.app_name,
         "ENV": s.env,
@@ -95,7 +101,7 @@ def load_flask_config(overrides: dict[str, object] | None = None) -> dict[str, o
         "DOCUMENT_ENCRYPTION_KEY": s.document_encryption_key,
         "MYSQL_SSL_CA": s.mysql_ssl_ca,
         "TRUSTED_PROXY_HOPS": s.trusted_proxy_hops,
-        "CORS_ORIGINS": [origin.strip() for origin in s.cors_origins.split(",") if origin.strip()],
+        "CORS_ORIGINS": cors_list,
         "SQLALCHEMY_DATABASE_URI": s.sqlalchemy_database_uri,
         "SQLALCHEMY_TRACK_MODIFICATIONS": False,
         "SQLALCHEMY_ENGINE_OPTIONS": {"pool_pre_ping": True},
