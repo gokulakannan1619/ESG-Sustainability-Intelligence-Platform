@@ -38,6 +38,32 @@ export const apiClient = axios.create({
 
 let refreshInProgress: Promise<void> | null = null;
 let csrfTokenPromise: Promise<string> | null = null;
+let memoryAccessToken: string | null = null;
+
+const ACCESS_TOKEN_KEY = 'esg_access_token';
+
+export function getAuthAccessToken(): string | null {
+  if (memoryAccessToken) return memoryAccessToken;
+  try {
+    memoryAccessToken = window.sessionStorage.getItem(ACCESS_TOKEN_KEY);
+    return memoryAccessToken;
+  } catch {
+    return null;
+  }
+}
+
+export function setAuthAccessToken(token: string | null): void {
+  memoryAccessToken = token;
+  try {
+    if (token) {
+      window.sessionStorage.setItem(ACCESS_TOKEN_KEY, token);
+    } else {
+      window.sessionStorage.removeItem(ACCESS_TOKEN_KEY);
+    }
+  } catch {
+    // Ignore storage access errors in restricted contexts.
+  }
+}
 
 function csrfCookie(): string | undefined {
   return document.cookie
@@ -65,6 +91,10 @@ async function ensureCsrfToken(): Promise<string> {
 }
 
 apiClient.interceptors.request.use(async (config) => {
+  const bearerToken = getAuthAccessToken();
+  if (bearerToken && !config.headers.has('Authorization')) {
+    config.headers.set('Authorization', `Bearer ${bearerToken}`);
+  }
   const method = config.method?.toUpperCase();
   if (method && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
     const token = await ensureCsrfToken();
@@ -83,8 +113,12 @@ apiClient.interceptors.response.use(
       try {
         if (!refreshInProgress) {
           refreshInProgress = apiClient
-            .post('/auth/refresh')
-            .then(() => undefined)
+            .post<{ access_token?: string }>('/auth/refresh')
+            .then(({ data }) => {
+              if (data?.access_token) {
+                setAuthAccessToken(data.access_token);
+              }
+            })
             .finally(() => {
               refreshInProgress = null;
             });
@@ -92,6 +126,7 @@ apiClient.interceptors.response.use(
         await refreshInProgress;
         return apiClient(config);
       } catch {
+        setAuthAccessToken(null);
         window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
       }
     }

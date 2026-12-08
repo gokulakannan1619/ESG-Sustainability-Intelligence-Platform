@@ -144,3 +144,41 @@ def test_login_rate_limit_and_https_response_headers(tmp_path: Path):
     assert secure_response.status_code == 308
     assert secure_response.headers["Location"].startswith("https://")
     assert secure_response.headers["X-Content-Type-Options"] == "nosniff"
+
+
+def test_signed_csrf_allows_allowed_cross_origin_without_cookies_and_rejects_forged(tmp_path: Path):
+    app = _security_app(tmp_path)
+    app.config["CORS_ORIGINS"] = ["https://esg-intelligence-web-uvwo.onrender.com"]
+    token_client = app.test_client()
+    csrf_token = token_client.get("/api/v1/auth/csrf").get_json()["csrf_token"]
+
+    cookieless_client = app.test_client()
+    allowed_resp = cookieless_client.post(
+        "/api/v1/auth/login",
+        json={"email": "nobody@esg.local", "password": "WrongPassword123!"},
+        headers={
+            "Origin": "https://esg-intelligence-web-uvwo.onrender.com",
+            "X-CSRF-Token": csrf_token,
+        },
+    )
+    assert allowed_resp.status_code == 401
+
+    forged_resp = cookieless_client.post(
+        "/api/v1/auth/login",
+        json={"email": "nobody@esg.local", "password": "WrongPassword123!"},
+        headers={
+            "Origin": "https://esg-intelligence-web-uvwo.onrender.com",
+            "X-CSRF-Token": "forged.token",
+        },
+    )
+    assert forged_resp.status_code == 403
+
+    bad_origin_resp = cookieless_client.post(
+        "/api/v1/auth/login",
+        json={"email": "nobody@esg.local", "password": "WrongPassword123!"},
+        headers={
+            "Origin": "https://evil.example.com",
+            "X-CSRF-Token": csrf_token,
+        },
+    )
+    assert bad_origin_resp.status_code == 403

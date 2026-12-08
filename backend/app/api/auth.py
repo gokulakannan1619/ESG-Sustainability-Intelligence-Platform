@@ -105,9 +105,7 @@ def login():
     payload = LoginRequest.model_validate(request.get_json(silent=True) or {})
     user, user_data = authenticate_user(payload.email, payload.password)
     access_token, refresh_token, _ = create_auth_session(user)
-    body = {"user": user_data}
-    if current_app.testing:
-        body["access_token"] = access_token
+    body = {"user": user_data, "access_token": access_token}
     response = _set_auth_cookies(jsonify(body), access_token, refresh_token)
     return response, 200
 
@@ -119,7 +117,11 @@ def refresh():
     if not refresh_token:
         raise UnauthorizedError("Refresh session is missing")
     access_token, rotated_refresh_token = refresh_auth_session(refresh_token)
-    response = _set_auth_cookies(jsonify({"refreshed": True}), access_token, rotated_refresh_token)
+    response = _set_auth_cookies(
+        jsonify({"refreshed": True, "access_token": access_token}),
+        access_token,
+        rotated_refresh_token,
+    )
     return response, 200
 
 

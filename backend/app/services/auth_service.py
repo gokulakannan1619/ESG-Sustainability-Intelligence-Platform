@@ -356,14 +356,43 @@ def require_auth(
     return decorator
 
 
+def _sign_csrf_nonce(nonce: str) -> str:
+    secret = str(current_app.config.get("SECRET_KEY", "")).encode("utf-8")
+    return hmac.new(secret, f"csrf:{nonce}".encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _is_valid_signed_csrf(token: str) -> bool:
+    if "." not in token:
+        return False
+    nonce, sig = token.rsplit(".", 1)
+    if not nonce or not sig:
+        return False
+    return hmac.compare_digest(sig, _sign_csrf_nonce(nonce))
+
+
 def issue_csrf_token() -> str:
-    return secrets.token_urlsafe(32)
+    nonce = secrets.token_urlsafe(24)
+    return f"{nonce}.{_sign_csrf_nonce(nonce)}"
 
 
 def validate_csrf_token() -> None:
     cookie_token = request.cookies.get(CSRF_COOKIE, "")
     header_token = request.headers.get("X-CSRF-Token", "")
-    if not cookie_token or not header_token or not hmac.compare_digest(cookie_token, header_token):
+    if not header_token:
+        raise ForbiddenError("CSRF validation failed")
+    if cookie_token:
+        if not hmac.compare_digest(cookie_token, header_token):
+            raise ForbiddenError("CSRF validation failed")
+        return
+    # Cross-origin deployments where browsers block third-party cookies still
+    # require a server-signed X-CSRF-Token header (protected by CORS preflight)
+    # and a matching Origin when an Origin header is present.
+    origin = request.headers.get("Origin", "")
+    allowed_origins = current_app.config.get("CORS_ORIGINS", [])
+    host_origin = request.host_url.rstrip("/")
+    if origin and origin != host_origin and origin not in allowed_origins:
+        raise ForbiddenError("CSRF validation failed")
+    if not _is_valid_signed_csrf(header_token):
         raise ForbiddenError("CSRF validation failed")
 
 
